@@ -1,0 +1,23 @@
+import 'package:flutter/material.dart';
+
+import 'app.dart';
+import 'app_dependencies.dart';
+import 'app_router.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  final dependencies = AppDependencies();
+  final hasPin = await dependencies.authRepository.hasPinSetup();
+  final nextRoute = hasPin
+      ? AppRoutes.calculator
+      : '${AppRoutes.pinConfig}?mode=initial';
+
+  runApp(
+    HifiApp(
+      dependencies: dependencies,
+      initialLocation: AppRoutes.splash,
+      nextRouteAfterSplash: nextRoute,
+    ),
+  );
+}

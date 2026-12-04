@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Privacy Policy for HiFi Vault (com.vn.hifi) — Local-first AES-256 encrypted vault." />
+  <title>Chính sách Quyền riêng tư — HiFi Vault</title>
+  <style>
+    :root {
+      --bg-page: #FFFFFF;
+      --bg-surface: #F8FAFC;
+      --border: #E2E8F0;
+      --text-primary: #0F172A;
+      --text-secondary: #64748B;
+      --accent: #059669;
+      --accent-soft: #ECFDF5;
+      --accent-border: #A7F3D0;
+      --warn: #D97706;
+      --warn-accent: #F59E0B;
+      --warn-soft: #FFFBEB;
+      --warn-border: #FDE68A;
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 6px;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background-color: var(--bg-page);
+      color: var(--text-primary);
+      line-height: 1.7;
+      font-size: 16px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 500;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    /* Top Navigation Bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: var(--radius-md);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .brand-name {
+      font-weight: 700;
+      font-size: 15px;
+      line-height: 1.2;
+      color: var(--text-primary);
+    }
+
+    .brand-pkg {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .lang-picker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 6px 10px;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+
+    .lang-select {
+      border: none;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      outline: none;
+      padding-right: 4px;
+    }
+
+    /* Main Container */
+    .container {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 32px 20px 64px;
+    }
+
+    /* Hero Card */
+    .hero {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 28px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .meta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--bg-page);
+      color: var(--text-primary);
+    }
+
+    .meta-pill.accent {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
+    .meta-pill.warn {
+      background: var(--warn-soft);
+      border-color: var(--warn-border);
+      color: var(--warn);
+    }
+
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: clamp(24px, 4vw, 32px);
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+
+    .hero-subtitle {
+      margin: 0 0 18px;
+      color: var(--text-secondary);
+      font-size: 15px;
+    }
+
+    .toc {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    .toc a {
+      font-size: 13px;
+      color: var(--text-primary);
+      background: var(--bg-page);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .toc a:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    /* Policy Sections */
+    .policy-list {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .policy-card {
+      background: var(--bg-page);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 24px 26px;
+      box-shadow: var(--shadow-sm);
+      scroll-margin-top: 84px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .section-num {
+      width: 30px;
+      height: 30px;
+      border-radius: var(--radius-sm);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .policy-card h2 {
+      margin: 0;
+      font-size: 19px;
+      line-height: 1.35;
+      color: var(--text-primary);
+    }
+
+    .policy-card p {
+      margin: 0 0 12px;
+      color: var(--text-primary);
+    }
+
+    .policy-card p:last-child {
+      margin-bottom: 0;
+    }
+
+    .policy-card ul {
+      margin: 8px 0 12px;
+      padding-left: 20px;
+    }
+
+    .policy-card li {
+      margin-bottom: 8px;
+      color: var(--text-primary);
+    }
+
+    .policy-card li:last-child {
+      margin-bottom: 0;
+    }
+
+    .callout {
+      margin-top: 14px;
+      padding: 14px 16px;
+      border-radius: var(--radius-md);
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    .callout.emerald {
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--text-primary);
+    }
+
+    .callout.amber {
+      background: var(--warn-soft);
+      border: 1px solid var(--warn-border);
+      color: var(--text-primary);
+    }
+
+    .callout strong {
+      color: var(--text-primary);
+    }
+
+    .contact-box {
+      margin-top: 14px;
+      padding: 16px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .contact-email {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 14px;
+      background: var(--accent);
+      color: #FFFFFF;
+      border-radius: var(--radius-sm);
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .contact-email:hover {
+      background: #047857;
+      text-decoration: none;
+    }
+
+    /* Footer */
+    .footer {
+      margin-top: 32px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9em;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    @media (max-width: 640px) {
+      .hero {
+        padding: 20px;
+      }
+
+      .policy-card {
+        padding: 20px;
+      }
+
+      .topbar-inner {
+        padding: 12px 16px;
+      }
+
+      .container {
+        padding: 20px 16px 48px;
+      }
+    }
+
+    @media print {
+      .topbar {
+        position: static;
+        border-bottom: 1px solid var(--border);
+      }
+      .lang-picker, .toc {
+        display: none;
+      }
+      .policy-card, .hero {
+        box-shadow: none;
+        break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <span class="brand-name">HiFi Vault</span>
+          <span class="brand-pkg">com.vn.hifi</span>
+        </div>
+      </div>
+
+      <label class="lang-picker" for="lang-select">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="2" y1="12" x2="22" y2="12"></line>
+          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+        </svg>
+        <!-- Để thêm ngôn ngữ mới: thêm <option value="xx">...</option> tại đây và key tương ứng trong TRANSLATIONS -->
+        <select id="lang-select" class="lang-select" aria-label="Language">
+          <option value="vi">Tiếng Việt</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero-meta">
+        <span class="meta-pill accent" data-i18n="badgeEncryption"></span>
+        <span class="meta-pill accent" data-i18n="badgeLocal"></span>
+        <span class="meta-pill warn" data-i18n="badgeInternet"></span>
+      </div>
+      <h1 data-i18n="pageTitle"></h1>
+      <p class="hero-subtitle" data-i18n="heroSubtitle"></p>
+      <div class="hero-meta">
+        <span data-i18n="effectiveLabel"></span>: <strong data-i18n="effectiveDate"></strong>
+        &nbsp;•&nbsp;
+        <span data-i18n="packageLabel"></span>: <code>com.vn.hifi</code>
+      </div>
+
+      <nav class="toc" aria-label="Section navigation">
+        <a href="#sec-1" data-i18n="toc1"></a>
+        <a href="#sec-2" data-i18n="toc2"></a>
+        <a href="#sec-3" data-i18n="toc3"></a>
+        <a href="#sec-4" data-i18n="toc4"></a>
+        <a href="#sec-5" data-i18n="toc5"></a>
+      </nav>
+    </section>
+
+    <article class="policy-list">
+      <section id="sec-1" class="policy-card">
+        <div class="section-head">
+          <span class="section-num">01</span>
+          <h2 data-i18n="s1Title"></h2>
+        </div>
+        <p data-i18n="s1Intro"></p>
+        <ul>
+          <li data-i18n-html="s1Item1"></li>
+          <li data-i18n-html="s1Item2"></li>
+        </ul>
+        <div class="callout emerald" data-i18n-html="s1Callout"></div>
+      </section>
+
+      <section id="sec-2" class="policy-card">
+        <div class="section-head">
+          <span class="section-num">02</span>
+          <h2 data-i18n="s2Title"></h2>
+        </div>
+        <p data-i18n="s2Intro"></p>
+        <ul>
+          <li data-i18n-html="s2Item1"></li>
+          <li data-i18n-html="s2Item2"></li>
+        </ul>
+      </section>
+
+      <section id="sec-3" class="policy-card">
+        <div class="section-head">
+          <span class="section-num">03</span>
+          <h2 data-i18n="s3Title"></h2>
+        </div>
+        <p data-i18n-html="s3Current"></p>
+        <div class="callout amber" data-i18n-html="s3Future"></div>
+      </section>
+
+      <section id="sec-4" class="policy-card">
+        <div class="section-head">
+          <span class="section-num">04</span>
+          <h2 data-i18n="s4Title"></h2>
+        </div>
+        <p data-i18n="s4Intro"></p>
+        <ul>
+          <li data-i18n-html="s4Item1"></li>
+          <li data-i18n-html="s4Item2"></li>
+          <li data-i18n-html="s4Item3"></li>
+        </ul>
+      </section>
+
+      <section id="sec-5" class="policy-card">
+        <div class="section-head">
+          <span class="section-num">05</span>
+          <h2 data-i18n="s5Title"></h2>
+        </div>
+        <p data-i18n="s5Intro"></p>
+        <div class="contact-box">
+          <div>
+            <strong data-i18n="s5DevLabel"></strong>
+            <div style="font-size: 14px; color: var(--text-secondary);" data-i18n="s5ResponseNote"></div>
+          </div>
+          <a class="contact-email" href="mailto:mrvina2026@gmail.com">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path>
+              <polyline points="22,6 12,13 2,6"></polyline>
+            </svg>
+            <span>mrvina2026@gmail.com</span>
+          </a>
+        </div>
+      </section>
+    </article>
+
+    <footer class="footer">
+      <span data-i18n="footerCopy"></span>
+      <span data-i18n="footerPolicyNote"></span>
+    </footer>
+  </main>
+
+  <script>
+    /**
+     * HƯỚNG DẪN MỞ RỘNG NGÔN NGỮ:
+     * 1. Thêm mã ngôn ngữ mới vào object TRANSLATIONS bên dưới (ví dụ: ja: { ... }, ko: { ... }).
+     * 2. Thêm thẻ <option value="ja">日本語</option> vào <select id="lang-select"> ở phần header.
+     */
+    const TRANSLATIONS = {
+      vi: {
+        docTitle: "Chính sách Quyền riêng tư — HiFi Vault",
+        badgeEncryption: "Mã hóa AES-256 / SQLCipher",
+        badgeLocal: "Lưu trữ cục bộ trên thiết bị",
+        badgeInternet: "Internet tùy chọn (tương lai)",
+        pageTitle: "Chính sách Quyền riêng tư",
+        heroSubtitle: "Tài liệu minh bạch về cách ứng dụng HiFi Vault (Máy tính bảo mật) xử lý, mã hóa và bảo vệ dữ liệu của bạn.",
+        effectiveLabel: "Ngày hiệu lực",
+        effectiveDate: "02/12/2026",
+        packageLabel: "Mã gói ứng dụng",
+        toc1: "1. Dữ liệu & Lưu trữ",
+        toc2: "2. Quyền thiết bị",
+        toc3: "3. Quyền Internet",
+        toc4: "4. Bảo mật & Quyền của bạn",
+        toc5: "5. Liên hệ hỗ trợ",
+
+        s1Title: "1. Dữ liệu chúng tôi thu thập & Lưu trữ cục bộ",
+        s1Intro: "HiFi Vault được thiết kế theo nguyên tắc ưu tiên lưu trữ cục bộ (Local-First). Chúng tôi không thu thập, lập hồ sơ hay lưu trữ dữ liệu cá nhân của bạn trên máy chủ của nhà phát triển.",
+        s1Item1: "<strong>Dữ liệu trong kho bảo mật:</strong> Tất cả Ảnh, Video, Tài liệu và Ghi chú mà bạn thêm vào ứng dụng đều được mã hóa bằng chuẩn <strong>AES-256 / SQLCipher</strong> và lưu trữ trực tiếp trên thiết bị của bạn tại thư mục <code>Documents/HiFiVault/</code>.",
+        s1Item2: "<strong>Cài đặt ứng dụng cục bộ:</strong> Mã PIN, tùy chọn giao diện hoặc cấu hình bảo mật được lưu trữ an toàn ngay trên thiết bị.",
+        s1Callout: "<strong>Cam kết không truy cập:</strong> Nhà phát triển <strong>không thể</strong> xem, đọc, giải mã hoặc truy cập vào các tệp mã hóa của bạn dưới bất kỳ hình thức nào.",
+
+        s2Title: "2. Quyền truy cập thiết bị",
+        s2Intro: "Ứng dụng chỉ yêu cầu các quyền tối thiểu cần thiết để thực hiện đúng chức năng mà bạn kích hoạt:",
+        s2Item1: "<strong>Quyền đọc / ghi bộ nhớ tệp:</strong> Chỉ được sử dụng để nhập ảnh, video, tài liệu vào kho mã hóa và xuất/khôi phục tệp ra ngoài theo lệnh trực tiếp của bạn.",
+        s2Item2: "<strong>Quyền Camera (tùy chọn):</strong> Chỉ được kích hoạt khi bạn bật tính năng chụp ảnh kẻ đột nhập (nhập sai mã PIN nhiều lần). Ảnh chụp được lưu hoàn toàn cục bộ trên thiết bị của bạn và không bao giờ được gửi đi bất kỳ đâu.",
+
+        s3Title: "3. Quyền Internet & Tính năng trực tuyến (Hiện tại & Tương lai)",
+        s3Current: "<strong>Phiên bản hiện tại:</strong> Ứng dụng hoạt động hoàn toàn cục bộ (offline) trên thiết bị của bạn. Chúng tôi không thu thập, không chia sẻ và không bán dữ liệu cá nhân cho bất kỳ bên thứ ba nào.",
+        s3Future: "<strong>Định hướng cập nhật tương lai:</strong> Các phiên bản sau này có thể sử dụng quyền Internet để cung cấp những tính năng tùy chọn như <em>sao lưu đám mây cá nhân được mã hóa</em> hoặc <em>khôi phục tài khoản qua email</em>. Mọi tính năng có kết nối mạng sẽ luôn ở trạng thái tắt mặc định và <strong>chỉ hoạt động khi có sự đồng ý rõ ràng từ bạn</strong>.",
+
+        s4Title: "4. Bảo mật & Quyền của người dùng",
+        s4Intro: "Bạn luôn giữ toàn quyền kiểm soát đối với mọi dữ liệu được lưu trong HiFi Vault:",
+        s4Item1: "<strong>Mã hóa đầu cuối cục bộ:</strong> Dữ liệu được mã hóa ngay trên thiết bị bằng khóa bảo mật riêng của bạn.",
+        s4Item2: "<strong>Toàn quyền xuất dữ liệu (Unhide):</strong> Bạn có thể giải mã và xuất lại tệp gốc về bộ nhớ máy bất kỳ lúc nào.",
+        s4Item3: "<strong>Toàn quyền xóa vĩnh viễn:</strong> Bạn có thể xóa từng tệp hoặc xóa toàn bộ kho dữ liệu ngay lập tức, không lưu bản sao ẩn trên máy chủ.",
+
+        s5Title: "5. Liên hệ hỗ trợ",
+        s5Intro: "Nếu bạn có câu hỏi về Chính sách Quyền riêng tư, quyền truy cập thiết bị hoặc cần hỗ trợ kỹ thuật cho HiFi Vault, vui lòng liên hệ:",
+        s5DevLabel: "Hỗ trợ nhà phát triển HiFi Vault",
+        s5ResponseNote: "Phản hồi các yêu cầu liên quan đến quyền riêng tư & bảo mật qua email.",
+
+        footerCopy: "© 2026 HiFi Vault (com.vn.hifi)",
+        footerPolicyNote: "Cập nhật lần cuối: 02/12/2026"
+      },
+      en: {
+        docTitle: "Privacy Policy — HiFi Vault",
+        badgeEncryption: "AES-256 / SQLCipher",
+        badgeLocal: "Local-First Storage",
+        badgeInternet: "Optional Future Internet",
+        pageTitle: "Privacy Policy",
+        heroSubtitle: "Clear disclosure of how HiFi Vault (com.vn.hifi) processes, encrypts, and protects your data.",
+        effectiveLabel: "Effective Date",
+        effectiveDate: "December 2, 2026",
+        packageLabel: "Package ID",
+        toc1: "1. Data & Local Storage",
+        toc2: "2. Device Permissions",
+        toc3: "3. Internet & Online Features",
+        toc4: "4. Security & Your Rights",
+        toc5: "5. Contact Support",
+
+        s1Title: "1. Data We Collect & Local Storage",
+        s1Intro: "HiFi Vault is built on a Local-First architecture. We do not collect, profile, or store your personal files on developer servers.",
+        s1Item1: "<strong>Vault contents:</strong> All Photos, Videos, Documents, and Notes you import are encrypted with <strong>AES-256 / SQLCipher</strong> and stored directly on your device inside <code>Documents/HiFiVault/</code>.",
+        s1Item2: "<strong>Local app preferences:</strong> Your PIN configuration and security settings remain strictly on your device.",
+        s1Callout: "<strong>Zero-Access Guarantee:</strong> The developer <strong>cannot</strong> view, read, decrypt, or access your encrypted files under any circumstances.",
+
+        s2Title: "2. Device Permissions",
+        s2Intro: "The app only requests the minimum permissions required to perform actions initiated by you:",
+        s2Item1: "<strong>Storage Read / Write permission:</strong> Used solely to import selected files into the encrypted vault and export/restore them upon your explicit command.",
+        s2Item2: "<strong>Camera permission (optional):</strong> Used only if you enable the intruder selfie feature for failed PIN attempts. Captured images are stored strictly locally on your device and are never transmitted anywhere.",
+
+        s3Title: "3. Internet Permission & Online Features (Current & Future)",
+        s3Current: "<strong>Current version:</strong> HiFi Vault operates completely locally on your device. We do not collect, share, or sell personal data to any third parties.",
+        s3Future: "<strong>Future updates:</strong> Upcoming versions may use Internet permission for optional features such as <em>encrypted personal cloud backup</em> or <em>email-based account recovery</em>. Any network-enabled feature will remain off by default and will <strong>always require your explicit consent</strong>.",
+
+        s4Title: "4. Security & User Rights",
+        s4Intro: "You retain complete ownership and control over your data inside HiFi Vault:",
+        s4Item1: "<strong>Local end-to-end encryption:</strong> Files are encrypted directly on your device using your private security credentials.",
+        s4Item2: "<strong>Full export control (Unhide):</strong> You may decrypt and export your original files back to device storage at any time.",
+        s4Item3: "<strong>Permanent deletion:</strong> You can permanently delete individual items or wipe your entire vault at any time with no hidden server copies.",
+
+        s5Title: "5. Contact Support",
+        s5Intro: "If you have questions about this Privacy Policy, device permissions, or technical support for HiFi Vault, please reach out:",
+        s5DevLabel: "HiFi Vault Developer Support",
+        s5ResponseNote: "Privacy and security inquiries are handled via email.",
+
+        footerCopy: "© 2026 HiFi Vault (com.vn.hifi)",
+        footerPolicyNote: "Last updated: December 2, 2026"
+      }
+    };
+
+    const STORAGE_KEY = "hifi_privacy_lang";
+    const FALLBACK_LANG = "en";
+
+    function isSupportedLang(lang) {
+      return Boolean(lang) && Object.hasOwn(TRANSLATIONS, lang);
+    }
+
+    function detectInitialLang() {
+      const params = new URLSearchParams(window.location.search);
+      const urlLang = params.get("lang");
+      if (isSupportedLang(urlLang)) return urlLang;
+
+      const savedLang = safeGetStorage(STORAGE_KEY);
+      if (isSupportedLang(savedLang)) return savedLang;
+
+      const browserLang = (navigator.language || "").toLowerCase().split("-")[0];
+      return isSupportedLang(browserLang) ? browserLang : FALLBACK_LANG;
+    }
+
+    function safeGetStorage(key) {
+      try {
+        return localStorage.getItem(key);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function safeSetStorage(key, value) {
+      try {
+        localStorage.setItem(key, value);
+      } catch (_) {
+        // Ignore storage errors in restricted contexts
+      }
+    }
+
+    function updateUrlLang(lang) {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("lang", lang);
+        window.history.replaceState({}, "", url.toString());
+      } catch (_) {
+        // Ignore history errors on file:// origins
+      }
+    }
+
+    function applyTranslations(lang) {
+      const dict = TRANSLATIONS[lang] || TRANSLATIONS[FALLBACK_LANG];
+      document.documentElement.lang = lang;
+      document.title = dict.docTitle;
+
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (dict[key] !== undefined) el.textContent = dict[key];
+      });
+
+      document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+        const key = el.getAttribute("data-i18n-html");
+        if (dict[key] !== undefined) el.innerHTML = dict[key];
+      });
+    }
+
+    function initI18n() {
+      const select = document.getElementById("lang-select");
+      const initialLang = detectInitialLang();
+
+      select.value = initialLang;
+      applyTranslations(initialLang);
+
+      select.addEventListener("change", (event) => {
+        const nextLang = event.target.value;
+        if (!isSupportedLang(nextLang)) return;
+        applyTranslations(nextLang);
+        safeSetStorage(STORAGE_KEY, nextLang);
+        updateUrlLang(nextLang);
+      });
+    }
+
+    initI18n();
+  </script>
+</body>
+</html>

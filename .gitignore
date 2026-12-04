@@ -1,0 +1,52 @@
+# Secrets & Signing
+.env
+.env.*
+!.env.example
+.env.local
+*.env
+keystore/
+certs/
+*.jks
+*.keystore
+*.pem
+*.key
+*.p12
+*.pfx
+key.properties
+**/key.properties
+local.properties
+**/local.properties
+
+# Internal AI tooling
+.agent/
+
+# Operating System & IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Build Artifacts & Caches
+build/
+dist/
+node_modules/
+.dart_tool/
+.flutter-plugins*
+.pub-cache/
+.pub/
+.kotlin/
+**/.gradle/
+**/build/
+frontend/ios/Pods/
+frontend/ios/.symlinks/
+frontend/ios/Flutter/ephemeral/
+
+# Logs, Heap Dumps & Local DBs
+*.log
+*.tmp
+*.bak
+*.hprof
+*.db
+*.sqlite*
