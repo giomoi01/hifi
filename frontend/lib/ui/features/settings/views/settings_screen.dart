@@ -1,5 +1,9 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
+import '../../../../data/services/auto_lock_guard.dart';
 import '../../../core/theme/app_colors.dart';
 import '../view_models/settings_view_model.dart';
 import 'settings_styles.dart';
@@ -26,7 +30,9 @@ class SettingsScreen extends StatelessWidget {
   final Future<String?> Function()? onPickBackupFile;
 
   Future<String?> _pickHifiFile() async {
-    final files = await FilePicker.pickFiles(type: FileType.any);
+    final files = await AutoLockGuard.runWithoutAutoLock(
+      () => FilePicker.pickFiles(type: FileType.any),
+    );
     if (files.isEmpty) return null;
     return files.first.path;
   }
@@ -34,7 +40,9 @@ class SettingsScreen extends StatelessWidget {
   Future<void> _handleExportBackup(BuildContext context) async {
     final dir = onPickDirectory != null
         ? await onPickDirectory!()
-        : (await FilePicker.pickDirectory())?.toFilePath();
+        : (await AutoLockGuard.runWithoutAutoLock(
+            () => FilePicker.pickDirectory(),
+          ))?.toFilePath();
     if (dir == null || dir.isEmpty || !context.mounted) return;
 
     final password = await _showPasswordDialog(
@@ -50,45 +58,73 @@ class SettingsScreen extends StatelessWidget {
       destDir: dir,
       password: password,
     );
-    if (context.mounted && exportedPath != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            viewModel.statusMessage ?? 'Đã xuất bản sao lưu thành công',
-          ),
-        ),
+    if (!context.mounted) return;
+    if (exportedPath != null) {
+      _showSnack(
+        context,
+        viewModel.statusMessage ?? 'Đã xuất bản sao lưu thành công',
       );
+    } else if (viewModel.errorMessage != null) {
+      _showSnack(context, viewModel.errorMessage!);
     }
   }
 
   Future<void> _handleRestoreBackup(BuildContext context) async {
-    final filePath = onPickBackupFile != null
-        ? await onPickBackupFile!()
-        : await _pickHifiFile();
-    if (filePath == null || filePath.isEmpty || !context.mounted) return;
+    final usedDefaultPicker = onPickBackupFile == null;
+    final filePath = usedDefaultPicker
+        ? await _pickHifiFile()
+        : await onPickBackupFile!();
+    if (filePath == null || filePath.isEmpty) return;
 
-    final password = await _showPasswordDialog(
-      context,
-      title: 'Mật khẩu khôi phục',
-      label: 'Mật khẩu giải mã',
-      hint: 'Nhập mật khẩu của tệp .hifi',
-      confirmLabel: 'Khôi phục',
-    );
-    if (password == null || password.isEmpty) return;
-
-    final summary = await viewModel.restoreBackup(
-      filePath: filePath,
-      password: password,
-    );
-    if (context.mounted && summary != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            viewModel.statusMessage ?? 'Đã khôi phục dữ liệu thành công',
-          ),
-        ),
+    try {
+      if (!context.mounted) return;
+      final password = await _showPasswordDialog(
+        context,
+        title: 'Mật khẩu khôi phục',
+        label: 'Mật khẩu giải mã',
+        hint: 'Nhập mật khẩu của tệp .hifi',
+        confirmLabel: 'Khôi phục',
       );
+      if (password == null || password.isEmpty) return;
+
+      final summary = await viewModel.restoreBackup(
+        filePath: filePath,
+        password: password,
+      );
+      if (!context.mounted) return;
+      if (summary != null) {
+        _showSnack(
+          context,
+          viewModel.statusMessage ?? 'Đã khôi phục dữ liệu thành công',
+        );
+      } else if (viewModel.errorMessage != null) {
+        _showSnack(context, viewModel.errorMessage!);
+      }
+    } finally {
+      if (usedDefaultPicker) {
+        await _clearPickerCache(filePath);
+      }
     }
+  }
+
+  Future<void> _clearPickerCache(String filePath) async {
+    try {
+      if (filePath.contains('file_picker')) {
+        final tempFile = File(filePath);
+        if (await tempFile.exists()) {
+          await tempFile.delete();
+        }
+      }
+      await FilePicker.clearTemporaryFiles();
+    } catch (_) {
+      // Ignore cache cleanup errors after restore completes or cancels.
+    }
+  }
+
+  void _showSnack(BuildContext context, String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
   Future<String?> _showPasswordDialog(
@@ -221,14 +257,10 @@ class SettingsScreen extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
-          _buildActionTile(
-            icon: Icons.pin_outlined,
-            iconColor: AppColors.primary,
-            title: 'Đổi mã PIN bí mật',
-            onTap: onChangePinTap,
-          ),
-          if (!viewModel.isDecoyMode) ..._buildOwnerOnlySecurityTiles(context),
-          const Divider(height: 1, color: AppColors.border),
+          if (!viewModel.isDecoyMode) ...[
+            ..._buildOwnerOnlySecurityTiles(context),
+            const Divider(height: 1, color: AppColors.border),
+          ],
           _buildSwitchTile(
             icon: Icons.lock_clock_outlined,
             title: 'Tự khóa khi thoát app',
@@ -374,6 +406,12 @@ class SettingsScreen extends StatelessWidget {
   List<Widget> _buildOwnerOnlySecurityTiles(BuildContext context) {
     final logCount = viewModel.intruderLogCount;
     return [
+      _buildActionTile(
+        icon: Icons.pin_outlined,
+        iconColor: AppColors.primary,
+        title: 'Đổi mã PIN bí mật',
+        onTap: onChangePinTap,
+      ),
       const Divider(height: 1, color: AppColors.border),
       _buildActionTile(
         icon: Icons.phonelink_lock_outlined,
@@ -488,35 +526,38 @@ class SettingsScreen extends StatelessWidget {
   }) {
     return InkWell(
       onTap: enabled ? onTap : null,
-      child: Padding(
-        padding: SettingsStyles.tilePadding,
-        child: Row(
-          children: [
-            Icon(icon, size: 22, color: iconColor),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: titleStyle ?? SettingsStyles.itemTitleStyle),
-                  if (subtitle != null) ...[
-                    const SizedBox(height: 2),
-                    Text(subtitle, style: SettingsStyles.itemSubtitleStyle),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: SettingsStyles.tilePadding,
+          child: Row(
+            children: [
+              Icon(icon, size: 22, color: iconColor),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: titleStyle ?? SettingsStyles.itemTitleStyle),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(subtitle, style: SettingsStyles.itemSubtitleStyle),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-            if (trailing != null) ...[
-              const SizedBox(width: 8),
-              trailing,
+              if (trailing != null) ...[
+                const SizedBox(width: 8),
+                trailing,
+              ],
+              const SizedBox(width: 4),
+              const Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: AppColors.textSecondary,
+              ),
             ],
-            const SizedBox(width: 4),
-            const Icon(
-              Icons.chevron_right,
-              size: 20,
-              color: AppColors.textSecondary,
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -553,7 +594,7 @@ class SettingsScreen extends StatelessWidget {
       padding: EdgeInsets.symmetric(vertical: 8),
       child: Center(
         child: Text(
-          '100% Offline • Không quyền mạng • com.vn.hifi',
+          'Dữ liệu cục bộ AES-256 • com.vn.hifi',
           style: SettingsStyles.footerStyle,
           textAlign: TextAlign.center,
         ),

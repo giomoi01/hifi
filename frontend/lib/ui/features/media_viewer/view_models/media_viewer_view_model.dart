@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../../data/repositories/auth_repository.dart';
 import '../../../../data/repositories/media_repository.dart';
+import '../../../../data/repositories/settings_repository.dart';
 import '../../../../domain/models/vault_item.dart';
 
 /// ViewModel managing encrypted image decryption, canvas toggle, export, and deletion.
@@ -12,9 +13,11 @@ class MediaViewerViewModel extends ChangeNotifier {
   final VaultItem item;
   final MediaRepository _mediaRepository;
   final AuthRepository _authRepository;
+  final SettingsRepository? _settingsRepository;
 
   Uint8List? _imageBytes;
-  bool _isDarkCanvas = true;
+  bool _isDarkCanvas;
+  bool _hasUserToggledCanvas = false;
   bool _isLoading = false;
   String? _errorMessage;
 
@@ -22,7 +25,12 @@ class MediaViewerViewModel extends ChangeNotifier {
     required this.item,
     required this._mediaRepository,
     required this._authRepository,
-  });
+    SettingsRepository? settingsRepository,
+    bool? initialDarkCanvas,
+  })  : _settingsRepository = settingsRepository,
+        _isDarkCanvas = initialDarkCanvas ??
+            settingsRepository?.cachedSettings.darkMediaViewer ??
+            true;
 
   /// Decrypted image bytes ready for `Image.memory`, or `null` if not loaded.
   Uint8List? get imageBytes => _imageBytes;
@@ -43,6 +51,15 @@ class MediaViewerViewModel extends ChangeNotifier {
 
     _setLoading(true);
     try {
+      final settingsRepo = _settingsRepository;
+      if (settingsRepo != null && !_hasUserToggledCanvas) {
+        try {
+          final settings = await settingsRepo.loadSettings();
+          _isDarkCanvas = settings.darkMediaViewer;
+        } catch (e) {
+          debugPrint('Settings read skipped in MediaViewer: $e');
+        }
+      }
       _imageBytes = await _mediaRepository.decryptItemBytes(
         item: item,
         masterKey: masterKey,
@@ -56,6 +73,7 @@ class MediaViewerViewModel extends ChangeNotifier {
 
   /// Toggles between dark and light canvas backgrounds.
   void toggleDarkCanvas() {
+    _hasUserToggledCanvas = true;
     _isDarkCanvas = !_isDarkCanvas;
     notifyListeners();
   }

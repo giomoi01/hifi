@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../../../data/services/auto_lock_guard.dart';
 import '../../../core/theme/app_colors.dart';
 import '../view_models/video_player_view_model.dart';
 import 'video_player_styles.dart';
@@ -370,7 +371,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   Future<void> _handleExport(BuildContext context) async {
     final dir = widget.onPickDirectory != null
         ? await widget.onPickDirectory!()
-        : (await FilePicker.pickDirectory())?.toFilePath();
+        : (await AutoLockGuard.runWithoutAutoLock(
+            () => FilePicker.pickDirectory(),
+          ))?.toFilePath();
     if (dir == null || dir.isEmpty) return;
 
     await widget.viewModel.exportTo(dir);

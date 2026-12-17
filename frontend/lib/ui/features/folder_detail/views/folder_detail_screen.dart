@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../data/services/auto_lock_guard.dart';
 import '../../../../domain/models/vault_folder.dart';
 import '../../../../domain/models/vault_item.dart';
 import '../../../../domain/models/vault_note.dart';
@@ -24,6 +25,7 @@ class FolderDetailScreen extends StatelessWidget {
     required this.onItemTap,
     required this.onNoteTap,
     required this.onLockTap,
+    this.onCreateNoteTap,
     this.onPickFiles,
     this.onPickDirectory,
     super.key,
@@ -33,6 +35,7 @@ class FolderDetailScreen extends StatelessWidget {
   final ValueChanged<VaultItem> onItemTap;
   final ValueChanged<VaultNote> onNoteTap;
   final VoidCallback onLockTap;
+  final VoidCallback? onCreateNoteTap;
   final FolderFilesPicker? onPickFiles;
   final ExportDirectoryPicker? onPickDirectory;
 
@@ -182,8 +185,19 @@ class FolderDetailScreen extends StatelessWidget {
   }
 
   Widget? _buildImportFab(BuildContext context) {
-    if (viewModel.isSelectionMode || viewModel.isNoteFolder) {
+    if (viewModel.isSelectionMode) {
       return null;
+    }
+    if (viewModel.isNoteFolder) {
+      if (onCreateNoteTap == null) return null;
+      return FloatingActionButton(
+        onPressed: viewModel.isBusy ? null : onCreateNoteTap,
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        elevation: 2,
+        tooltip: 'Tạo ghi chú mới',
+        child: const Icon(Icons.note_add_outlined),
+      );
     }
     return FloatingActionButton(
       onPressed: viewModel.isBusy ? null : () => _handleImport(context),
@@ -400,14 +414,18 @@ class FolderDetailScreen extends StatelessWidget {
       VaultItemType.video => FileType.video,
       VaultItemType.document => FileType.any,
     };
-    final files = await FilePicker.pickFiles(type: fileType);
+    final files = await AutoLockGuard.runWithoutAutoLock(
+      () => FilePicker.pickFiles(type: fileType),
+    );
     return files.map((file) => file.path).whereType<String>().toList();
   }
 
   Future<void> _handleExport(BuildContext context) async {
     final dir = onPickDirectory != null
         ? await onPickDirectory!()
-        : (await FilePicker.pickDirectory())?.toFilePath();
+        : (await AutoLockGuard.runWithoutAutoLock(
+            () => FilePicker.pickDirectory(),
+          ))?.toFilePath();
     if (dir == null || dir.isEmpty) return;
 
     await viewModel.exportSelected(dir);

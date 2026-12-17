@@ -33,6 +33,7 @@ class RestoreSummary {
 class BackupService {
   static const List<int> magicHeader = [0x48, 0x49, 0x46, 0x49]; // 'HIFI'
   static const int saltLength = 16;
+  static final RegExp _safeIdPattern = RegExp(r'^[a-zA-Z0-9_-]{1,64}$');
   static const String _manifestFileName = 'manifest.json';
   static const String _invalidBackupMessage =
       'Mật khẩu sao lưu không đúng hoặc tệp bị hỏng';
@@ -247,6 +248,10 @@ class BackupService {
   ) async {
     final existing = await folderRepository.getAllFolders();
     final existingIds = existing.map((f) => f.id).toSet();
+    final existingByName = <String, String>{
+      for (final f in existing)
+        if (!f.isSystem) f.name.trim().toLowerCase(): f.id,
+    };
     final folderIdMap = <String, String>{};
     var restored = 0;
 
@@ -261,8 +266,15 @@ class BackupService {
         folderIdMap[folder.id] = folder.id;
         continue;
       }
+      final normalizedName = folder.name.trim().toLowerCase();
+      final existingNameId = existingByName[normalizedName];
+      if (existingNameId != null) {
+        folderIdMap[folder.id] = existingNameId;
+        continue;
+      }
       final created = await folderRepository.createCustomFolder(folder.name);
       folderIdMap[folder.id] = created.id;
+      existingByName[normalizedName] = created.id;
       restored++;
     }
     return (restored: restored, folderIdMap: folderIdMap);
@@ -298,6 +310,7 @@ class BackupService {
     for (final entry in rawItems) {
       if (entry is! Map) continue;
       final item = VaultItem.fromMap(Map<String, dynamic>.from(entry));
+      if (!_safeIdPattern.hasMatch(item.id)) continue;
       if (await mediaRepository.getItemById(item.id) != null) continue;
 
       final archiveFile = archive.findFile('items/${item.id}');
@@ -330,11 +343,13 @@ class BackupService {
     );
     try {
       await tempFile.writeAsBytes(plainBytes, flush: true);
-      await mediaRepository.importFile(
+      await mediaRepository.restoreFileWithId(
+        itemId: item.id,
         sourcePath: tempFile.path,
         folderId: targetFolderId,
         type: item.type,
         masterKey: targetMasterKey,
+        createdAt: item.createdAt,
         originalName: item.originalName,
         mimeType: item.mimeType,
         durationMs: item.durationMs,

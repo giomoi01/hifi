@@ -22,7 +22,7 @@ class IntruderLogsScreen extends StatelessWidget {
         return Scaffold(
           backgroundColor: AppColors.surface,
           appBar: _buildAppBar(context),
-          body: SafeArea(child: _buildBody()),
+          body: SafeArea(child: _buildBody(context)),
         );
       },
     );
@@ -51,7 +51,7 @@ class IntruderLogsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(BuildContext context) {
     if (viewModel.isLoading && viewModel.logs.isEmpty) {
       return const Center(
         child: CircularProgressIndicator(color: AppColors.primary),
@@ -63,7 +63,9 @@ class IntruderLogsScreen extends StatelessWidget {
       children: [
         if (error != null) _buildErrorBanner(error),
         Expanded(
-          child: viewModel.logs.isEmpty ? _buildEmptyState() : _buildLogsList(),
+          child: viewModel.logs.isEmpty
+              ? _buildEmptyState()
+              : _buildLogsList(context),
         ),
       ],
     );
@@ -126,18 +128,18 @@ class IntruderLogsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildLogsList() {
+  Widget _buildLogsList(BuildContext context) {
     final logs = viewModel.logs;
     return ListView.separated(
       padding: IntruderLogsStyles.listPadding,
       itemCount: logs.length,
       separatorBuilder: (_, _) =>
           const SizedBox(height: IntruderLogsStyles.cardSpacing),
-      itemBuilder: (_, index) => _buildLogCard(logs[index]),
+      itemBuilder: (_, index) => _buildLogCard(context, logs[index]),
     );
   }
 
-  Widget _buildLogCard(IntruderLog log) {
+  Widget _buildLogCard(BuildContext context, IntruderLog log) {
     return Container(
       padding: IntruderLogsStyles.cardPadding,
       decoration: IntruderLogsStyles.cardDecoration,
@@ -149,7 +151,7 @@ class IntruderLogsScreen extends StatelessWidget {
           Expanded(child: _buildLogDetails(log)),
           IconButton(
             tooltip: 'Xóa nhật ký',
-            onPressed: () => viewModel.deleteLog(log.id),
+            onPressed: () => _confirmDeleteLog(context, log.id),
             icon: const Icon(Icons.delete_outline, color: AppColors.error),
           ),
         ],
@@ -231,6 +233,37 @@ class IntruderLogsScreen extends StatelessWidget {
     final hour = local.hour.toString().padLeft(2, '0');
     final minute = local.minute.toString().padLeft(2, '0');
     return '$day/$month/$year $hour:$minute';
+  }
+
+  Future<void> _confirmDeleteLog(BuildContext context, String id) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text(
+          'Xóa nhật ký này?',
+          style: IntruderLogsStyles.appBarTitleStyle,
+        ),
+        content: const Text(
+          'Ảnh chụp và thông tin lần nhập sai mã PIN này sẽ bị xóa vĩnh viễn.',
+          style: IntruderLogsStyles.emptySubtitleStyle,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            style: IntruderLogsStyles.dangerDialogButtonStyle,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Xóa'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await viewModel.deleteLog(id);
+    }
   }
 
   Future<void> _confirmClearAll(BuildContext context) async {

@@ -1,9 +1,10 @@
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 /// Service handling PBKDF2 key derivation and AES-256 encryption/decryption.
 ///
@@ -16,6 +17,12 @@ class CryptoService {
   static const int fileChunkSize = 64 * 1024; // 64KB (4096 AES blocks)
   static const int pbkdf2Iterations = 100000;
   static const int keyLengthBytes = 32;
+  static const MethodChannel _cryptoChannel = MethodChannel('com.vn.hifi/crypto');
+
+  final MethodChannel _channel;
+
+  const CryptoService({MethodChannel? cryptoChannel})
+      : _channel = cryptoChannel ?? _cryptoChannel;
 
   /// Generates cryptographically secure random salt bytes.
   Uint8List generateSalt([int length = 16]) {
@@ -28,9 +35,38 @@ class CryptoService {
   }
 
   /// Derives a 256-bit key from [secret] and [salt] using PBKDF2-HMAC-SHA256.
-  Future<Uint8List> deriveKey(String secret, Uint8List salt) {
+  ///
+  /// Uses the native platform crypto channel for hardware-accelerated speed
+  /// and falls back to a background Dart isolate when unavailable.
+  Future<Uint8List> deriveKey(String secret, Uint8List salt) async {
     final saltCopy = Uint8List.fromList(salt);
+    final nativeKey = await _deriveKeyNative(secret, saltCopy);
+    if (nativeKey != null) return nativeKey;
     return Isolate.run(() => _deriveKeySync(secret, saltCopy));
+  }
+
+  Future<Uint8List?> _deriveKeyNative(String secret, Uint8List salt) async {
+    try {
+      final derived = await _channel.invokeMethod<Uint8List>(
+        'derivePbkdf2',
+        <String, Object>{
+          'password': secret,
+          'salt': salt,
+          'iterations': pbkdf2Iterations,
+          'keyLength': keyLengthBytes,
+        },
+      );
+      if (derived != null && derived.length == keyLengthBytes) {
+        return derived;
+      }
+    } on MissingPluginException {
+      // Fallback to pure-Dart isolate when native plugin is unavailable.
+    } on PlatformException {
+      // Fallback to pure-Dart isolate if native key derivation fails.
+    } on FlutterError {
+      // Fallback when Flutter ServicesBinding is not initialized (e.g., unit tests).
+    }
+    return null;
   }
 
   /// Encrypts [plainBytes] using AES-256-GCM on a background isolate.

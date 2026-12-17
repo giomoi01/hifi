@@ -25,12 +25,16 @@ class AppDependencies {
   final IntruderCameraPort intruderCamera;
   final IconSwitcherPort iconSwitcher;
   final AppUpdatePort appUpdateService;
+  final SecureStoragePort secureStorage;
   final AuthRepository authRepository;
   final FolderRepository folderRepository;
   final MediaRepository mediaRepository;
   final NoteRepository noteRepository;
   final SettingsRepository settingsRepository;
   final IntruderRepository intruderRepository;
+
+  /// Tracks whether an automatic in-app update check ran in the current session.
+  bool hasCheckedUpdateThisSession = false;
 
   AppDependencies._({
     required this.cryptoService,
@@ -42,6 +46,7 @@ class AppDependencies {
     required this.intruderCamera,
     required this.iconSwitcher,
     required this.appUpdateService,
+    required this.secureStorage,
     required this.authRepository,
     required this.folderRepository,
     required this.mediaRepository,
@@ -61,6 +66,7 @@ class AppDependencies {
     IntruderCameraPort? intruderCamera,
     IconSwitcherPort? iconSwitcher,
     AppUpdatePort? appUpdateService,
+    SecureStoragePort? secureStorage,
     AuthRepository? authRepository,
     FolderRepository? folderRepository,
     MediaRepository? mediaRepository,
@@ -77,7 +83,9 @@ class AppDependencies {
         VideoStreamProxyService(cryptoService: crypto);
     final thumbnail =
         videoThumbnailService ?? const MethodChannelVideoThumbnailService();
-    final auth = authRepository ?? AuthRepository(cryptoService: crypto);
+    final secure = secureStorage ?? FlutterSecureStoragePort();
+    final auth = authRepository ??
+        AuthRepository(cryptoService: crypto, secureStorage: secure);
 
     return AppDependencies._(
       cryptoService: crypto,
@@ -89,6 +97,7 @@ class AppDependencies {
       intruderCamera: intruderCamera ?? CameraIntruderPort(),
       iconSwitcher: iconSwitcher ?? const MethodChannelIconSwitcher(),
       appUpdateService: appUpdateService ?? MethodChannelAppUpdateService(),
+      secureStorage: secure,
       authRepository: auth,
       folderRepository: folderRepository ??
           FolderRepository(databaseService: database),

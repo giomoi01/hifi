@@ -5,11 +5,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hifi/data/repositories/auth_repository.dart';
 import 'package:hifi/data/repositories/media_repository.dart';
 import 'package:hifi/data/repositories/note_repository.dart';
+import 'package:hifi/data/repositories/settings_repository.dart';
+import 'package:hifi/domain/models/app_settings.dart';
 import 'package:hifi/domain/models/vault_item.dart';
 import 'package:hifi/domain/models/vault_note.dart';
 import 'package:hifi/ui/features/media_viewer/view_models/media_viewer_view_model.dart';
 import 'package:hifi/ui/features/note_editor/view_models/note_editor_view_model.dart';
 import 'package:path/path.dart' as p;
+
+class _MemStorage implements SecureStoragePort {
+  final Map<String, String> _store = {};
+
+  @override
+  Future<String?> read({required String key}) async => _store[key];
+
+  @override
+  Future<void> write({required String key, required String value}) async {
+    _store[key] = value;
+  }
+
+  @override
+  Future<void> delete({required String key}) async {
+    _store.remove(key);
+  }
+}
 
 class _FakeAuthRepository implements AuthRepository {
   Uint8List? masterKey = Uint8List.fromList(List<int>.generate(32, (i) => i + 1));
@@ -211,6 +230,35 @@ void main() {
       expect(vm.isDarkCanvas, isFalse);
       vm.toggleDarkCanvas();
       expect(vm.isDarkCanvas, isTrue);
+    });
+
+    test('respects darkMediaViewer preference from SettingsRepository',
+        () async {
+      final settingsRepo = SettingsRepository(secureStorage: _MemStorage());
+      await settingsRepo.saveSettings(
+        const AppSettings(darkMediaViewer: false),
+      );
+
+      final lightVm = MediaViewerViewModel(
+        item: imageItem,
+        mediaRepository: mediaRepo,
+        authRepository: authRepo,
+        settingsRepository: settingsRepo,
+      );
+      await lightVm.load();
+      expect(lightVm.isDarkCanvas, isFalse);
+
+      await settingsRepo.saveSettings(
+        const AppSettings(darkMediaViewer: true),
+      );
+      final darkVm = MediaViewerViewModel(
+        item: imageItem,
+        mediaRepository: mediaRepo,
+        authRepository: authRepo,
+        settingsRepository: settingsRepo,
+      );
+      await darkVm.load();
+      expect(darkVm.isDarkCanvas, isTrue);
     });
 
     test('loads decrypted image bytes and handles locked vault', () async {

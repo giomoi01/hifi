@@ -1,11 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hifi/app.dart';
+import 'package:hifi/app_dependencies.dart';
+import 'package:hifi/app_router.dart';
 import 'package:hifi/data/repositories/auth_repository.dart';
 import 'package:hifi/data/repositories/folder_repository.dart';
 import 'package:hifi/data/repositories/media_repository.dart';
 import 'package:hifi/data/repositories/note_repository.dart';
 import 'package:hifi/data/repositories/settings_repository.dart';
+import 'package:hifi/data/services/auto_lock_guard.dart';
 import 'package:hifi/data/services/backup_service.dart';
+import 'package:hifi/data/services/crypto_service.dart';
+import 'package:hifi/domain/models/app_settings.dart';
+import 'package:hifi/domain/models/vault_folder.dart';
 import 'package:hifi/ui/core/theme/app_theme.dart';
 import 'package:hifi/ui/features/settings/view_models/settings_view_model.dart';
 import 'package:hifi/ui/features/settings/views/settings_screen.dart';
@@ -28,6 +35,9 @@ class _InMemorySecureStorage implements SecureStoragePort {
 }
 
 class _StubFolderRepo implements FolderRepository {
+  @override
+  Future<List<VaultFolder>> getAllFolders() async => const [];
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -116,6 +126,7 @@ void main() {
   _renderAndFooterTests();
   _switchAndActionTests();
   _decoyModeVisibilityTests();
+  _backgroundAutoLockTests();
 }
 
 void _renderAndFooterTests() {
@@ -127,7 +138,7 @@ void _renderAndFooterTests() {
 
     expect(find.text('Cài đặt & Bảo mật'), findsOneWidget);
 
-    final footer = find.text('100% Offline • Không quyền mạng • com.vn.hifi');
+    final footer = find.text('Dữ liệu cục bộ AES-256 • com.vn.hifi');
     await tester.scrollUntilVisible(footer, 200);
     expect(footer, findsOneWidget);
   });
@@ -191,7 +202,56 @@ void _decoyModeVisibilityTests() {
     await tester.runAsync(() => vm.load());
     await _pumpSettingsScreen(tester, viewModel: vm);
 
+    expect(find.text('Đổi mã PIN bí mật'), findsNothing);
     expect(find.text('Kho giả (Mã PIN phụ)'), findsNothing);
     expect(find.text('SAO LƯU & KHÔI PHỤC (.hifi)'), findsNothing);
+  });
+}
+
+void _backgroundAutoLockTests() {
+  group('HifiApp background auto-lock', () {
+    testWidgets('locks vault on paused when enabled unless picker suppressed',
+        (tester) async {
+      final storage = _InMemorySecureStorage();
+      final auth = AuthRepository(
+        secureStorage: storage,
+        cryptoService: CryptoService(),
+      );
+      await tester.runAsync(() async {
+        await auth.setupPin('123456');
+        await auth.verifyPin('123456');
+      });
+      final settingsRepo = SettingsRepository(secureStorage: storage);
+      await tester.runAsync(
+        () => settingsRepo.saveSettings(
+          const AppSettings(autoLockOnBackground: true),
+        ),
+      );
+      final deps = AppDependencies(
+        secureStorage: storage,
+        authRepository: auth,
+        folderRepository: _StubFolderRepo(),
+        mediaRepository: _StubMediaRepo(),
+        noteRepository: _StubNoteRepo(),
+        settingsRepository: settingsRepo,
+        backupService: _StubBackupService(),
+      );
+
+      await tester.pumpWidget(
+        HifiApp(dependencies: deps, initialLocation: AppRoutes.vault),
+      );
+      await tester.pumpAndSettle();
+      expect(auth.activeMasterKey, isNotNull);
+
+      await AutoLockGuard.runWithoutAutoLock(() async {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        expect(auth.activeMasterKey, isNotNull);
+      });
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pumpAndSettle();
+      expect(auth.activeMasterKey, isNull);
+    });
   });
 }

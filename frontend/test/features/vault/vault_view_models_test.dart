@@ -160,6 +160,28 @@ class _CryptoTempMediaRepository implements MediaRepository {
   }
 
   @override
+  Future<VaultItem> restoreFileWithId({
+    required String itemId,
+    required String sourcePath,
+    required String folderId,
+    required VaultItemType type,
+    required Uint8List masterKey,
+    required int createdAt,
+    String? originalName,
+    String? mimeType,
+    int? durationMs,
+  }) =>
+      importFile(
+        sourcePath: sourcePath,
+        folderId: folderId,
+        type: type,
+        masterKey: masterKey,
+        originalName: originalName,
+        mimeType: mimeType,
+        durationMs: durationMs,
+      );
+
+  @override
   Future<Uint8List> decryptItemBytes({
     required VaultItem item,
     required Uint8List masterKey,

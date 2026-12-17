@@ -1,6 +1,7 @@
 /// Pure calculation engine supporting standard operator precedence.
 class CalculatorEngine {
   static const String errorText = 'Lỗi';
+  static const String divisionByZeroText = 'Không chia được cho 0';
   static const List<String> _operators = ['+', '-', '×', '÷'];
 
   final List<String> _tokens = [];
@@ -15,6 +16,10 @@ class CalculatorEngine {
 
   /// Current main value or error text shown on the display.
   String get display => _currentInput;
+
+  /// Whether the current display value is an error state.
+  bool get isError =>
+      _currentInput == errorText || _currentInput == divisionByZeroText;
 
   /// Pure numeric digit sequence currently entered before any operation.
   String get rawInput {
@@ -33,7 +38,7 @@ class CalculatorEngine {
       _handleClear();
       return;
     }
-    if (_currentInput == errorText) {
+    if (isError) {
       _handleClear();
     }
 
@@ -185,7 +190,7 @@ class CalculatorEngine {
     _expression = '${evalTokens.join(' ')} =';
     final result = _evaluateTokens(evalTokens);
     _tokens.clear();
-    _currentInput = result ?? errorText;
+    _currentInput = result ?? divisionByZeroText;
     _hasPendingInput = false;
     _justEvaluated = true;
   }

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'auto_lock_guard.dart';
+
 /// Metadata describing an available Google Play in-app update.
 class AppUpdateInfoModel {
   final bool available;
@@ -151,9 +153,11 @@ class MethodChannelAppUpdateService implements AppUpdatePort {
 
   Future<bool> _startUpdate({required bool immediate}) async {
     try {
-      final result = await _channel.invokeMethod<bool>(
-        'startUpdate',
-        <String, dynamic>{'immediate': immediate},
+      final result = await AutoLockGuard.runWithoutAutoLock(
+        () => _channel.invokeMethod<bool>(
+          'startUpdate',
+          <String, dynamic>{'immediate': immediate},
+        ),
       );
       return result ?? false;
     } on PlatformException {

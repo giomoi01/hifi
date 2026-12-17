@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -53,55 +55,29 @@ GoRouter createAppRouter({
 }) {
   return GoRouter(
     initialLocation: initialLocation,
-    routes: [
-      GoRoute(
-        path: AppRoutes.splash,
-        builder: (context, state) => SplashScreen(
-          onFinished: () => context.go(nextRouteAfterSplash),
-        ),
-      ),
-      GoRoute(
-        path: AppRoutes.calculator,
-        builder: _buildCalculatorRoute,
-      ),
-      GoRoute(
-        path: AppRoutes.pinConfig,
-        builder: _buildPinConfigRoute,
-      ),
-      GoRoute(
-        path: AppRoutes.vault,
-        builder: _buildVaultRoute,
-      ),
-      GoRoute(
-        path: AppRoutes.folderDetail,
-        builder: _buildFolderDetailRoute,
-      ),
-      GoRoute(
-        path: AppRoutes.mediaViewer,
-        builder: _buildMediaViewerRoute,
-      ),
-      GoRoute(
-        path: AppRoutes.videoPlayer,
-        builder: _buildVideoPlayerRoute,
-      ),
-      GoRoute(
-        path: AppRoutes.documentViewer,
-        builder: _buildDocumentViewerRoute,
-      ),
-      GoRoute(
-        path: AppRoutes.noteEditor,
-        builder: _buildNoteEditorRoute,
-      ),
-      GoRoute(
-        path: AppRoutes.settings,
-        builder: _buildSettingsRoute,
-      ),
-      GoRoute(
-        path: AppRoutes.intruderLogs,
-        builder: _buildIntruderLogsRoute,
-      ),
-    ],
+    routes: _buildAppRoutes(nextRouteAfterSplash),
   );
+}
+
+List<RouteBase> _buildAppRoutes(String nextRouteAfterSplash) {
+  return [
+    GoRoute(
+      path: AppRoutes.splash,
+      builder: (context, state) => SplashScreen(
+        onFinished: () => context.go(nextRouteAfterSplash),
+      ),
+    ),
+    GoRoute(path: AppRoutes.calculator, builder: _buildCalculatorRoute),
+    GoRoute(path: AppRoutes.pinConfig, builder: _buildPinConfigRoute),
+    GoRoute(path: AppRoutes.vault, builder: _buildVaultRoute),
+    GoRoute(path: AppRoutes.folderDetail, builder: _buildFolderDetailRoute),
+    GoRoute(path: AppRoutes.mediaViewer, builder: _buildMediaViewerRoute),
+    GoRoute(path: AppRoutes.videoPlayer, builder: _buildVideoPlayerRoute),
+    GoRoute(path: AppRoutes.documentViewer, builder: _buildDocumentViewerRoute),
+    GoRoute(path: AppRoutes.noteEditor, builder: _buildNoteEditorRoute),
+    GoRoute(path: AppRoutes.settings, builder: _buildSettingsRoute),
+    GoRoute(path: AppRoutes.intruderLogs, builder: _buildIntruderLogsRoute),
+  ];
 }
 
 Widget _buildCalculatorRoute(BuildContext context, GoRouterState state) {
@@ -114,6 +90,8 @@ Widget _buildCalculatorRoute(BuildContext context, GoRouterState state) {
       settingsRepository: deps.settingsRepository,
       intruderCamera: deps.intruderCamera,
       intruderRepository: deps.intruderRepository,
+      secureStorage: deps.secureStorage,
+      appUpdateService: deps.appUpdateService,
     ),
     child: Builder(
       builder: (context) => CalculatorScreen(
@@ -138,7 +116,16 @@ Widget _buildPinConfigRoute(BuildContext context, GoRouterState state) {
     child: Builder(
       builder: (context) => PinConfigScreen(
         viewModel: context.read<PinConfigViewModel>(),
-        onCompleted: () => context.go(AppRoutes.calculator),
+        onCompleted: () async {
+          if (context.canPop()) {
+            context.pop(true);
+            return;
+          }
+          await deps.lockVault();
+          if (context.mounted) {
+            context.go(AppRoutes.calculator);
+          }
+        },
       ),
     ),
   );
@@ -154,13 +141,21 @@ Future<void> _lockAndGoCalculator(BuildContext context, AppDependencies deps) as
 Widget _buildVaultRoute(BuildContext context, GoRouterState state) {
   final deps = context.read<AppDependencies>();
   return ChangeNotifierProvider<VaultFoldersViewModel>(
-    create: (_) => VaultFoldersViewModel(
-      folderRepository: deps.folderRepository,
-      mediaRepository: deps.mediaRepository,
-      noteRepository: deps.noteRepository,
-      authRepository: deps.authRepository,
-      appUpdateService: deps.appUpdateService,
-    )..loadFolders(),
+    create: (_) {
+      final viewModel = VaultFoldersViewModel(
+        folderRepository: deps.folderRepository,
+        mediaRepository: deps.mediaRepository,
+        noteRepository: deps.noteRepository,
+        authRepository: deps.authRepository,
+        appUpdateService: deps.appUpdateService,
+      )..loadFolders();
+      if (!deps.hasCheckedUpdateThisSession &&
+          !deps.authRepository.isDecoyMode) {
+        deps.hasCheckedUpdateThisSession = true;
+        unawaited(viewModel.checkForUpdateInBackground());
+      }
+      return viewModel;
+    },
     child: Builder(
       builder: (context) => VaultFoldersScreen(
         viewModel: context.read<VaultFoldersViewModel>(),
@@ -169,7 +164,13 @@ Widget _buildVaultRoute(BuildContext context, GoRouterState state) {
           extra: folder,
         ),
         onLockTap: () => _lockAndGoCalculator(context, deps),
-        onSettingsTap: () => context.push(AppRoutes.settings),
+        onSettingsTap: () async {
+          final viewModel = context.read<VaultFoldersViewModel>();
+          await context.push(AppRoutes.settings);
+          if (context.mounted) {
+            await viewModel.loadFolders();
+          }
+        },
       ),
     ),
   );
@@ -212,6 +213,15 @@ Widget _provideFolderDetailScreen(BuildContext context, VaultFolder folder) {
             await context.read<FolderDetailViewModel>().loadContent();
           }
         },
+        onCreateNoteTap: () async {
+          final viewModel = context.read<FolderDetailViewModel>();
+          await context.push(
+            '${AppRoutes.noteEditor}?folderId=${Uri.encodeComponent(folder.id)}',
+          );
+          if (context.mounted) {
+            await viewModel.loadContent();
+          }
+        },
         onLockTap: () => _lockAndGoCalculator(context, deps),
       ),
     ),
@@ -240,6 +250,8 @@ Widget _buildMediaViewerRoute(BuildContext context, GoRouterState state) {
       item: item,
       mediaRepository: deps.mediaRepository,
       authRepository: deps.authRepository,
+      settingsRepository: deps.settingsRepository,
+      initialDarkCanvas: deps.settingsRepository.cachedSettings.darkMediaViewer,
     )..load(),
     child: Builder(
       builder: (context) => MediaViewerScreen(
@@ -295,7 +307,10 @@ Widget _buildDocumentViewerRoute(BuildContext context, GoRouterState state) {
 }
 
 Widget _buildNoteEditorRoute(BuildContext context, GoRouterState state) {
-  final parsed = _parseNoteRouteExtra(state.extra);
+  final parsed = _parseNoteRouteExtra(
+    state.extra,
+    state.uri.queryParameters,
+  );
   if (parsed == null) {
     return _buildMissingRouteFallback(context, 'Không tìm thấy ghi chú.');
   }
@@ -332,15 +347,43 @@ Widget _buildSettingsRoute(BuildContext context, GoRouterState state) {
     child: Builder(
       builder: (context) => SettingsScreen(
         viewModel: context.read<SettingsViewModel>(),
-        onChangePinTap: () =>
-            context.push('${AppRoutes.pinConfig}?mode=change'),
-        onSetupDecoyPinTap: () =>
-            context.push('${AppRoutes.pinConfig}?mode=decoy'),
-        onIntruderLogsTap: () => context.push(AppRoutes.intruderLogs),
+        onChangePinTap: () => _openPinConfigAndReload(
+          context,
+          route: '${AppRoutes.pinConfig}?mode=change',
+          successMessage: 'Đã đổi mã PIN thành công.',
+        ),
+        onSetupDecoyPinTap: () => _openPinConfigAndReload(
+          context,
+          route: '${AppRoutes.pinConfig}?mode=decoy',
+          successMessage: 'Đã thiết lập mã PIN Kho giả.',
+        ),
+        onIntruderLogsTap: () => _openIntruderLogsAndReload(context),
         onLockTap: () => _lockAndGoCalculator(context, deps),
       ),
     ),
   );
+}
+
+Future<void> _openPinConfigAndReload(
+  BuildContext context, {
+  required String route,
+  required String successMessage,
+}) async {
+  final viewModel = context.read<SettingsViewModel>();
+  final completed = await context.push<bool>(route);
+  if (!context.mounted) return;
+  await viewModel.load();
+  if (completed == true) {
+    viewModel.setStatus(successMessage);
+  }
+}
+
+Future<void> _openIntruderLogsAndReload(BuildContext context) async {
+  final viewModel = context.read<SettingsViewModel>();
+  await context.push(AppRoutes.intruderLogs);
+  if (context.mounted) {
+    await viewModel.load();
+  }
 }
 
 Widget _buildIntruderLogsRoute(BuildContext context, GoRouterState state) {
@@ -365,7 +408,10 @@ void _popViewerOrGoVault(BuildContext context) {
   }
 }
 
-({String folderId, VaultNote? note})? _parseNoteRouteExtra(Object? extra) {
+({String folderId, VaultNote? note})? _parseNoteRouteExtra(
+  Object? extra,
+  Map<String, String> queryParameters,
+) {
   if (extra is VaultNote) {
     return (folderId: extra.folderId, note: extra);
   }
@@ -375,6 +421,10 @@ void _popViewerOrGoVault(BuildContext context) {
     if (folderId != null && folderId.isNotEmpty) {
       return (folderId: folderId, note: note);
     }
+  }
+  final queryFolderId = queryParameters['folderId'];
+  if (queryFolderId != null && queryFolderId.isNotEmpty) {
+    return (folderId: queryFolderId, note: null);
   }
   return null;
 }

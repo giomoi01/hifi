@@ -235,6 +235,16 @@ void _intruderLogsDeleteTests() {
 
       await tester.tap(find.byIcon(Icons.delete_outline).first);
       await tester.pumpAndSettle();
+      expect(find.text('Xóa nhật ký này?'), findsOneWidget);
+
+      await tester.tap(find.text('Hủy'));
+      await tester.pumpAndSettle();
+      expect(repo.deletedIds, isEmpty);
+
+      await tester.tap(find.byIcon(Icons.delete_outline).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Xóa'));
+      await tester.pumpAndSettle();
 
       expect(repo.deletedIds, ['log-a']);
       expect(find.text('1111'), findsNothing);

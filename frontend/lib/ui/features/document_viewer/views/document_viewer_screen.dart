@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../data/services/auto_lock_guard.dart';
 import '../../../core/theme/app_colors.dart';
 import '../view_models/document_viewer_view_model.dart';
 import 'document_viewer_styles.dart';
@@ -198,7 +199,9 @@ class DocumentViewerScreen extends StatelessWidget {
   Future<void> _handleExport(BuildContext context) async {
     final dir = onPickDirectory != null
         ? await onPickDirectory!()
-        : (await FilePicker.pickDirectory())?.toFilePath();
+        : (await AutoLockGuard.runWithoutAutoLock(
+            () => FilePicker.pickDirectory(),
+          ))?.toFilePath();
     if (dir == null || dir.isEmpty) return;
 
     await viewModel.exportTo(dir);

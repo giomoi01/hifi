@@ -8,29 +8,38 @@ class SettingsRepository {
   static const String _settingsKey = 'hifi_app_settings';
 
   final SecureStoragePort _secureStorage;
+  AppSettings? _cachedSettings;
 
   SettingsRepository({SecureStoragePort? secureStorage})
       : _secureStorage = secureStorage ?? FlutterSecureStoragePort();
+
+  /// Latest cached settings loaded or saved during this app session.
+  AppSettings get cachedSettings => _cachedSettings ?? const AppSettings();
 
   /// Loads persisted settings or returns default [AppSettings] if absent.
   Future<AppSettings> loadSettings() async {
     final raw = await _secureStorage.read(key: _settingsKey);
     if (raw == null || raw.isEmpty) {
-      return const AppSettings();
+      _cachedSettings = const AppSettings();
+      return _cachedSettings!;
     }
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) {
-        return AppSettings.fromMap(decoded);
+        _cachedSettings = AppSettings.fromMap(decoded);
+        return _cachedSettings!;
       }
     } on FormatException {
-      return const AppSettings();
+      _cachedSettings = const AppSettings();
+      return _cachedSettings!;
     }
-    return const AppSettings();
+    _cachedSettings = const AppSettings();
+    return _cachedSettings!;
   }
 
   /// Persists [settings] as JSON in secure storage.
   Future<void> saveSettings(AppSettings settings) async {
+    _cachedSettings = settings;
     final encoded = jsonEncode(settings.toMap());
     await _secureStorage.write(key: _settingsKey, value: encoded);
   }

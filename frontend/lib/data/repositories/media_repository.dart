@@ -12,6 +12,8 @@ import '../services/video_thumbnail_service.dart';
 
 /// Repository for importing, decrypting, moving, and deleting encrypted media.
 class MediaRepository {
+  static final RegExp _safeIdPattern = RegExp(r'^[a-zA-Z0-9_-]{1,64}$');
+
   final DatabaseService _databaseService;
   final CryptoService _cryptoService;
   final StorageService _storageService;
@@ -61,13 +63,63 @@ class MediaRepository {
     String? originalName,
     String? mimeType,
     int? durationMs,
+  }) =>
+      _importWithId(
+        id: _uuid.v4(),
+        sourcePath: sourcePath,
+        folderId: folderId,
+        type: type,
+        masterKey: masterKey,
+        createdAt: DateTime.now().millisecondsSinceEpoch,
+        originalName: originalName,
+        mimeType: mimeType,
+        durationMs: durationMs,
+      );
+
+  /// Restores [sourcePath] into the vault preserving an explicit [itemId] and [createdAt].
+  Future<VaultItem> restoreFileWithId({
+    required String itemId,
+    required String sourcePath,
+    required String folderId,
+    required VaultItemType type,
+    required Uint8List masterKey,
+    required int createdAt,
+    String? originalName,
+    String? mimeType,
+    int? durationMs,
+  }) {
+    if (!_safeIdPattern.hasMatch(itemId)) {
+      throw ArgumentError.value(itemId, 'itemId', 'Invalid vault item ID.');
+    }
+    return _importWithId(
+      id: itemId,
+      sourcePath: sourcePath,
+      folderId: folderId,
+      type: type,
+      masterKey: masterKey,
+      createdAt: createdAt,
+      originalName: originalName,
+      mimeType: mimeType,
+      durationMs: durationMs,
+    );
+  }
+
+  Future<VaultItem> _importWithId({
+    required String id,
+    required String sourcePath,
+    required String folderId,
+    required VaultItemType type,
+    required Uint8List masterKey,
+    required int createdAt,
+    String? originalName,
+    String? mimeType,
+    int? durationMs,
   }) async {
     final sourceFile = File(sourcePath);
     if (!await sourceFile.exists()) {
       throw FileSystemException('Source file not found.', sourcePath);
     }
 
-    final id = _uuid.v4();
     final encryptedFileName = '$id.enc';
     final sizeBytes = await sourceFile.length();
     await _encryptSourceToVault(sourceFile, encryptedFileName, type, masterKey);
@@ -84,7 +136,7 @@ class MediaRepository {
       sizeBytes: sizeBytes,
       mimeType: mimeType ?? _defaultMimeType(type),
       durationMs: durationMs,
-      createdAt: DateTime.now().millisecondsSinceEpoch,
+      createdAt: createdAt,
     );
     await _databaseService.database.insert('items', item.toMap());
     return item;

@@ -306,6 +306,11 @@ class SettingsViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Sets a transient status banner message.
+  void setStatus(String message) {
+    _setFeedback(status: message);
+  }
+
   void _setFeedback({String? error, String? status}) {
     _errorMessage = error;
     _statusMessage = status;

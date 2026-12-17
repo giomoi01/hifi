@@ -1,7 +1,7 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 
 /// Abstraction for capturing a silent front-camera photo on failed unlock.
 abstract interface class IntruderCameraPort {
@@ -11,6 +11,8 @@ abstract interface class IntruderCameraPort {
 
 /// Default [IntruderCameraPort] implementation backed by `package:camera`.
 class CameraIntruderPort implements IntruderCameraPort {
+  static const Duration _aeWarmUpDelay = Duration(milliseconds: 450);
+
   @override
   Future<Uint8List?> captureFrontPhoto() async {
     CameraController? controller;
@@ -24,16 +26,32 @@ class CameraIntruderPort implements IntruderCameraPort {
         enableAudio: false,
       );
       await controller.initialize();
+      await _configureAndWarmUp(controller);
 
       final photo = await controller.takePicture();
       final bytes = await photo.readAsBytes();
       await _deleteTempFile(photo.path);
       return bytes.isEmpty ? null : bytes;
-    } on Object {
+    } on Object catch (e) {
+      debugPrint('Intruder camera capture failed: $e');
       return null;
     } finally {
       await _disposeQuietly(controller);
     }
+  }
+
+  Future<void> _configureAndWarmUp(CameraController controller) async {
+    try {
+      await controller.setFlashMode(FlashMode.off);
+    } on Object {
+      // Ignore devices whose front camera does not expose flash controls.
+    }
+    try {
+      await controller.setExposureMode(ExposureMode.auto);
+    } on Object {
+      // Ignore devices where exposure mode cannot be configured explicitly.
+    }
+    await Future<void>.delayed(_aeWarmUpDelay);
   }
 
   Future<CameraDescription?> _findFrontCamera() async {

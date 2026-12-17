@@ -53,10 +53,11 @@ class InAppUpdateHelper(
             result.error("UPDATE_IN_PROGRESS", "An update flow is already active.", null)
             return
         }
+        pendingUpdateResult = result
         val updateType = if (immediate) AppUpdateType.IMMEDIATE else AppUpdateType.FLEXIBLE
         appUpdateManager.appUpdateInfo
-            .addOnSuccessListener { info -> launchUpdateFlow(info, updateType, result) }
-            .addOnFailureListener { result.success(false) }
+            .addOnSuccessListener { info -> launchUpdateFlow(info, updateType) }
+            .addOnFailureListener { finishPendingUpdate(false) }
     }
 
     /** Triggers installation of a downloaded flexible update. */
@@ -92,12 +93,16 @@ class InAppUpdateHelper(
         appUpdateManager.appUpdateInfo.addOnSuccessListener { info ->
             if (info.updateAvailability() == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS) {
                 val options = AppUpdateOptions.newBuilder(AppUpdateType.IMMEDIATE).build()
-                appUpdateManager.startUpdateFlowForResult(
-                    info,
-                    activity,
-                    options,
-                    UPDATE_REQUEST_CODE,
-                )
+                try {
+                    appUpdateManager.startUpdateFlowForResult(
+                        info,
+                        activity,
+                        options,
+                        UPDATE_REQUEST_CODE,
+                    )
+                } catch (_: Exception) {
+                    // Ignore stale IntentSender errors when resuming an interrupted update.
+                }
             } else if (info.installStatus() == InstallStatus.DOWNLOADED) {
                 channel.invokeMethod("onUpdateDownloaded", null)
             }
@@ -107,9 +112,11 @@ class InAppUpdateHelper(
     /** Handles the result from the Google Play update activity. */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != UPDATE_REQUEST_CODE) return false
-        val pending = pendingUpdateResult
-        pendingUpdateResult = null
-        pending?.success(resultCode == Activity.RESULT_OK)
+        val accepted = resultCode == Activity.RESULT_OK
+        if (!accepted) {
+            unregisterInstallListener()
+        }
+        finishPendingUpdate(accepted)
         return true
     }
 
@@ -119,29 +126,37 @@ class InAppUpdateHelper(
         pendingUpdateResult = null
     }
 
+    private fun finishPendingUpdate(success: Boolean) {
+        val pending = pendingUpdateResult
+        pendingUpdateResult = null
+        pending?.success(success)
+    }
+
     private fun launchUpdateFlow(
         info: AppUpdateInfo,
         updateType: Int,
-        result: MethodChannel.Result,
     ) {
-        if (!info.isUpdateTypeAllowed(updateType)) {
-            result.success(false)
+        if (pendingUpdateResult == null || !info.isUpdateTypeAllowed(updateType)) {
+            finishPendingUpdate(false)
             return
         }
         if (updateType == AppUpdateType.FLEXIBLE) {
             registerInstallListener()
         }
-        pendingUpdateResult = result
         val options = AppUpdateOptions.newBuilder(updateType).build()
-        val started = appUpdateManager.startUpdateFlowForResult(
-            info,
-            activity,
-            options,
-            UPDATE_REQUEST_CODE,
-        )
+        val started = try {
+            appUpdateManager.startUpdateFlowForResult(
+                info,
+                activity,
+                options,
+                UPDATE_REQUEST_CODE,
+            )
+        } catch (_: Exception) {
+            false
+        }
         if (!started) {
-            pendingUpdateResult = null
-            result.success(false)
+            unregisterInstallListener()
+            finishPendingUpdate(false)
         }
     }
 

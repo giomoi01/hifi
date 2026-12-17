@@ -9,6 +9,7 @@ Future<void> main() async {
 
   final dependencies = AppDependencies();
   final hasPin = await dependencies.authRepository.hasPinSetup();
+  await dependencies.settingsRepository.loadSettings();
   final nextRoute = hasPin
       ? AppRoutes.calculator
       : '${AppRoutes.pinConfig}?mode=initial';

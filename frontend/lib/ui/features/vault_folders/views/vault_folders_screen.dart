@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../data/services/auto_lock_guard.dart';
 import '../../../../domain/models/vault_folder.dart';
 import '../../../../domain/models/vault_item.dart';
 import '../../../core/theme/app_colors.dart';
@@ -68,20 +69,37 @@ class VaultFoldersScreen extends StatelessWidget {
         ],
       ),
       actions: [
-        IconButton(
-          icon: const Icon(Icons.lock_outline, color: AppColors.textPrimary),
+        _buildHeaderActionButton(
+          icon: Icons.lock_outline_rounded,
           tooltip: 'Khóa nhanh',
-          onPressed: onLockTap,
+          onTap: onLockTap,
         ),
-        IconButton(
-          icon: const Icon(
-            Icons.settings_outlined,
-            color: AppColors.textPrimary,
-          ),
+        _buildHeaderActionButton(
+          icon: Icons.settings_outlined,
           tooltip: 'Cài đặt',
-          onPressed: onSettingsTap,
+          onTap: onSettingsTap,
         ),
+        const SizedBox(width: 8),
       ],
+    );
+  }
+
+  Widget _buildHeaderActionButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return IconButton(
+      onPressed: onTap,
+      tooltip: tooltip,
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      padding: const EdgeInsets.all(4),
+      icon: Container(
+        width: 40,
+        height: 40,
+        decoration: VaultFoldersStyles.appBarActionDecoration,
+        child: Icon(icon, color: AppColors.textPrimary, size: 20),
+      ),
     );
   }
 
@@ -89,9 +107,13 @@ class VaultFoldersScreen extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: VaultFoldersStyles.offlineBadgeDecoration,
-      child: const Text(
-        '100% Offline',
-        style: VaultFoldersStyles.offlineBadgeTextStyle,
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.verified_user_rounded, size: 12, color: AppColors.primary),
+          SizedBox(width: 4),
+          Text('100% Offline', style: VaultFoldersStyles.offlineBadgeTextStyle),
+        ],
       ),
     );
   }
@@ -113,6 +135,8 @@ class VaultFoldersScreen extends StatelessWidget {
           ),
         if (viewModel.errorMessage != null)
           _buildErrorBanner(viewModel.errorMessage!),
+        if (viewModel.isUpdateDownloaded) _buildUpdateReadyBanner(),
+        _buildSummaryCard(),
         Expanded(
           child: RefreshIndicator(
             color: AppColors.primary,
@@ -121,6 +145,42 @@ class VaultFoldersScreen extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildSummaryCard() {
+    final folders = viewModel.folders;
+    final totalItems = folders.fold<int>(0, (sum, f) => sum + f.itemCount);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: VaultFoldersStyles.summaryCardDecoration,
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: VaultFoldersStyles.summaryShieldDecoration,
+            child: const Icon(Icons.shield_rounded, color: Colors.white, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Két mã hóa AES-256', style: VaultFoldersStyles.summaryTitleStyle),
+                const SizedBox(height: 2),
+                Text(
+                  '${folders.length} thư mục • $totalItems mục được bảo vệ',
+                  style: VaultFoldersStyles.summarySubtitleStyle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -142,6 +202,36 @@ class VaultFoldersScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildUpdateReadyBanner() {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+      decoration: VaultFoldersStyles.updateBannerDecoration,
+      child: Row(
+        children: [
+          const Icon(
+            Icons.system_update_outlined,
+            color: AppColors.primary,
+            size: 18,
+          ),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'Bản cập nhật mới đã sẵn sàng',
+              style: VaultFoldersStyles.updateBannerTextStyle,
+            ),
+          ),
+          TextButton(
+            onPressed: viewModel.completeUpdate,
+            style: VaultFoldersStyles.updateBannerButtonStyle,
+            child: const Text('Khởi động lại'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFolderGrid(BuildContext context) {
     final folders = viewModel.folders;
     return GridView.builder(
@@ -151,7 +241,7 @@ class VaultFoldersScreen extends StatelessWidget {
         crossAxisCount: 2,
         mainAxisSpacing: VaultFoldersStyles.gridSpacing,
         crossAxisSpacing: VaultFoldersStyles.gridSpacing,
-        childAspectRatio: 1.08,
+        childAspectRatio: 0.98,
       ),
       itemCount: folders.length + 1,
       itemBuilder: (context, index) {
@@ -178,8 +268,9 @@ class VaultFoldersScreen extends StatelessWidget {
       backgroundColor: AppColors.primary,
       foregroundColor: Colors.white,
       elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       tooltip: 'Nhập',
-      child: const Icon(Icons.add),
+      child: const Icon(Icons.add_rounded, size: 28),
     );
   }
 
@@ -298,10 +389,7 @@ class VaultFoldersScreen extends StatelessWidget {
         actions: [
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-            ),
+            style: VaultFoldersStyles.primaryDialogButtonStyle,
             child: const Text('Đã hiểu'),
           ),
         ],
@@ -315,7 +403,9 @@ class VaultFoldersScreen extends StatelessWidget {
       VaultItemType.video => FileType.video,
       VaultItemType.document => FileType.any,
     };
-    final files = await FilePicker.pickFiles(type: fileType);
+    final files = await AutoLockGuard.runWithoutAutoLock(
+      () => FilePicker.pickFiles(type: fileType),
+    );
     return files.map((file) => file.path).whereType<String>().toList();
   }
 
@@ -413,116 +503,85 @@ class _FolderGridCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final visual = _visualForType(folder.type);
-    return Material(
-      color: AppColors.background,
-      borderRadius: BorderRadius.circular(VaultFoldersStyles.cardRadius),
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onDeleteTap,
-        borderRadius: BorderRadius.circular(VaultFoldersStyles.cardRadius),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: VaultFoldersStyles.folderCardDecoration.copyWith(
-            color: Colors.transparent,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  _buildIconBadge(visual),
-                  if (onDeleteTap != null)
-                    InkWell(
-                      onTap: onDeleteTap,
-                      borderRadius: BorderRadius.circular(8),
-                      child: const Padding(
-                        padding: EdgeInsets.all(4),
-                        child: Icon(
-                          Icons.delete_outline,
-                          size: 18,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const Spacer(),
-              Text(
-                folder.name,
-                style: VaultFoldersStyles.folderNameStyle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 2),
-              Text(
-                '${folder.itemCount} mục',
-                style: VaultFoldersStyles.folderCountStyle,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildIconBadge(_FolderVisual visual) {
+    final visual = VaultFoldersStyles.visualForType(folder.type);
     return Container(
-      width: 44,
-      height: 44,
-      decoration: BoxDecoration(
-        color: visual.backgroundColor,
-        borderRadius: BorderRadius.circular(12),
+      decoration: VaultFoldersStyles.folderCardDecoration,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(VaultFoldersStyles.cardRadius),
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onDeleteTap,
+          borderRadius: BorderRadius.circular(VaultFoldersStyles.cardRadius),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildTopRow(visual),
+                const Spacer(),
+                Text(
+                  folder.name,
+                  style: VaultFoldersStyles.folderNameStyle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 6),
+                _buildCountPill(visual),
+              ],
+            ),
+          ),
+        ),
       ),
-      child: Icon(visual.icon, color: visual.iconColor, size: 24),
     );
   }
 
-  _FolderVisual _visualForType(String type) {
-    final normalizedType = type.startsWith('system_')
-        ? type.substring('system_'.length)
-        : type;
-    return switch (normalizedType) {
-      'image' => const _FolderVisual(
-          icon: Icons.photo_library_outlined,
-          iconColor: AppColors.primary,
-          backgroundColor: VaultFoldersStyles.imageTileBg,
-        ),
-      'video' => const _FolderVisual(
-          icon: Icons.videocam_outlined,
-          iconColor: AppColors.warning,
-          backgroundColor: VaultFoldersStyles.videoTileBg,
-        ),
-      'document' => const _FolderVisual(
-          icon: Icons.description_outlined,
-          iconColor: AppColors.textPrimary,
-          backgroundColor: VaultFoldersStyles.documentTileBg,
-        ),
-      'note' => const _FolderVisual(
-          icon: Icons.sticky_note_2_outlined,
-          iconColor: AppColors.warning,
-          backgroundColor: VaultFoldersStyles.noteTileBg,
-        ),
-      _ => const _FolderVisual(
-          icon: Icons.folder_outlined,
-          iconColor: AppColors.primary,
-          backgroundColor: VaultFoldersStyles.imageTileBg,
-        ),
-    };
+  Widget _buildTopRow(FolderCardVisual visual) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildIconBadge(visual),
+        if (onDeleteTap != null)
+          IconButton(
+            onPressed: onDeleteTap,
+            icon: const Icon(
+              Icons.delete_outline_rounded,
+              size: 20,
+              color: AppColors.textSecondary,
+            ),
+            tooltip: 'Xóa thư mục',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          )
+        else
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Icon(Icons.chevron_right_rounded, size: 20, color: AppColors.textSecondary),
+          ),
+      ],
+    );
   }
-}
 
-class _FolderVisual {
-  const _FolderVisual({
-    required this.icon,
-    required this.iconColor,
-    required this.backgroundColor,
-  });
+  Widget _buildIconBadge(FolderCardVisual visual) {
+    return Container(
+      width: VaultFoldersStyles.iconBadgeSize,
+      height: VaultFoldersStyles.iconBadgeSize,
+      decoration: VaultFoldersStyles.iconBadgeDecoration(visual),
+      child: Icon(visual.icon, color: Colors.white, size: VaultFoldersStyles.iconSize),
+    );
+  }
 
-  final IconData icon;
-  final Color iconColor;
-  final Color backgroundColor;
+  Widget _buildCountPill(FolderCardVisual visual) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: VaultFoldersStyles.countPillDecoration(visual.pillBgColor),
+      child: Text(
+        '${folder.itemCount} mục',
+        style: VaultFoldersStyles.countPillTextStyle(visual.pillTextColor),
+      ),
+    );
+  }
 }
 
 class _CreateFolderCard extends StatelessWidget {
@@ -540,21 +599,38 @@ class _CreateFolderCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(VaultFoldersStyles.cardRadius),
         child: CustomPaint(
           painter: const DashedBorderPainter(),
-          child: const Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.create_new_folder_outlined,
-                  size: 32,
-                  color: AppColors.primary,
-                ),
-                SizedBox(height: 8),
-                Text(
-                  'Tạo thư mục',
-                  style: VaultFoldersStyles.createFolderTextStyle,
-                ),
-              ],
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: VaultFoldersStyles.createIconBadgeSize,
+                    height: VaultFoldersStyles.createIconBadgeSize,
+                    decoration: VaultFoldersStyles.createCardIconDecoration,
+                    child: const Icon(
+                      Icons.create_new_folder_rounded,
+                      size: VaultFoldersStyles.createIconSize,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Tạo thư mục',
+                    style: VaultFoldersStyles.createFolderTextStyle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  const Text(
+                    'Thêm ngăn riêng',
+                    style: VaultFoldersStyles.createFolderSubtitleStyle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -580,37 +656,39 @@ class _ImportBottomSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     return SafeArea(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            _buildDragHandle(),
+            const SizedBox(height: 14),
             const Text('Thêm vào kho', style: VaultFoldersStyles.sheetTitleStyle),
             const SizedBox(height: 12),
             _buildOption(
-              icon: Icons.perm_media_outlined,
-              color: AppColors.primary,
+              icon: Icons.perm_media_rounded,
+              visual: VaultFoldersStyles.visualForType('image'),
               title: 'Nhập Ảnh / Video',
               subtitle: 'Mã hóa ảnh hoặc video từ thiết bị',
               onTap: onPickMedia,
             ),
             _buildOption(
-              icon: Icons.upload_file_outlined,
-              color: AppColors.textPrimary,
+              icon: Icons.upload_file_rounded,
+              visual: VaultFoldersStyles.visualForType('document'),
               title: 'Nhập Tài liệu',
               subtitle: 'Lưu trữ PDF, văn bản và tệp riêng tư',
               onTap: onPickDocument,
             ),
             _buildOption(
-              icon: Icons.note_add_outlined,
-              color: AppColors.warning,
+              icon: Icons.note_add_rounded,
+              visual: VaultFoldersStyles.visualForType('note'),
               title: 'Tạo Ghi chú mới',
               subtitle: 'Viết ghi chú được mã hóa hoàn toàn',
               onTap: onCreateNote,
             ),
             _buildOption(
-              icon: Icons.create_new_folder_outlined,
-              color: AppColors.primary,
+              icon: Icons.create_new_folder_rounded,
+              visual: VaultFoldersStyles.visualForType('custom'),
               title: 'Tạo Thư mục mới',
               subtitle: 'Phân loại tệp theo chủ đề riêng',
               onTap: onCreateFolder,
@@ -621,9 +699,19 @@ class _ImportBottomSheet extends StatelessWidget {
     );
   }
 
+  Widget _buildDragHandle() {
+    return Center(
+      child: Container(
+        width: 36,
+        height: 4,
+        decoration: VaultFoldersStyles.sheetHandleDecoration,
+      ),
+    );
+  }
+
   Widget _buildOption({
     required IconData icon,
-    required Color color,
+    required FolderCardVisual visual,
     required String title,
     required String subtitle,
     required VoidCallback onTap,
@@ -631,19 +719,13 @@ class _ImportBottomSheet extends StatelessWidget {
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
       leading: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: AppColors.surfaceVariant,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(icon, color: color, size: 22),
+        width: 44,
+        height: 44,
+        decoration: VaultFoldersStyles.sheetIconBadgeDecoration(visual.gradientColors, visual.shadowColor),
+        child: Icon(icon, color: Colors.white, size: 22),
       ),
       title: Text(title, style: VaultFoldersStyles.sheetOptionTitleStyle),
-      subtitle: Text(
-        subtitle,
-        style: VaultFoldersStyles.sheetOptionSubtitleStyle,
-      ),
+      subtitle: Text(subtitle, style: VaultFoldersStyles.sheetOptionSubtitleStyle),
       onTap: onTap,
     );
   }
@@ -681,16 +763,10 @@ class _CreateFolderDialogState extends State<_CreateFolderDialog> {
       content: TextField(
         controller: _controller,
         autofocus: true,
-        decoration: const InputDecoration(
-          hintText: 'Nhập tên thư mục',
-          border: OutlineInputBorder(),
-        ),
+        decoration: const InputDecoration(hintText: 'Nhập tên thư mục', border: OutlineInputBorder()),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(null),
-          child: const Text('Hủy'),
-        ),
+        TextButton(onPressed: () => Navigator.of(context).pop(null), child: const Text('Hủy')),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_controller.text),
           style: VaultFoldersStyles.primaryDialogButtonStyle,
@@ -739,32 +815,20 @@ class _CreateNoteDialogState extends State<_CreateNoteDialog> {
           TextField(
             controller: _titleController,
             autofocus: true,
-            decoration: const InputDecoration(
-              hintText: 'Tiêu đề',
-              border: OutlineInputBorder(),
-            ),
+            decoration: const InputDecoration(hintText: 'Tiêu đề', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _contentController,
             maxLines: 3,
-            decoration: const InputDecoration(
-              hintText: 'Nội dung bí mật...',
-              border: OutlineInputBorder(),
-            ),
+            decoration: const InputDecoration(hintText: 'Nội dung bí mật...', border: OutlineInputBorder()),
           ),
         ],
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(null),
-          child: const Text('Hủy'),
-        ),
+        TextButton(onPressed: () => Navigator.of(context).pop(null), child: const Text('Hủy')),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop((
-            title: _titleController.text,
-            content: _contentController.text,
-          )),
+          onPressed: () => Navigator.of(context).pop((title: _titleController.text, content: _contentController.text)),
           style: VaultFoldersStyles.primaryDialogButtonStyle,
           child: const Text('Lưu'),
         ),

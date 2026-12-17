@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hifi/app_dependencies.dart';
+import 'package:hifi/app_router.dart';
 import 'package:hifi/data/repositories/auth_repository.dart';
 import 'package:hifi/data/repositories/folder_repository.dart';
 import 'package:hifi/data/repositories/media_repository.dart';
@@ -10,10 +12,13 @@ import 'package:hifi/data/repositories/note_repository.dart';
 import 'package:hifi/data/repositories/settings_repository.dart';
 import 'package:hifi/data/services/app_update_service.dart';
 import 'package:hifi/data/services/backup_service.dart';
+import 'package:hifi/domain/models/vault_folder.dart';
 import 'package:hifi/ui/core/theme/app_theme.dart';
 import 'package:hifi/ui/features/settings/view_models/settings_view_model.dart';
 import 'package:hifi/ui/features/settings/views/settings_screen.dart';
 import 'package:hifi/ui/features/vault_folders/view_models/vault_folders_view_model.dart';
+import 'package:hifi/ui/features/vault_folders/views/vault_folders_screen.dart';
+import 'package:provider/provider.dart';
 
 class _InMemorySecureStorage implements SecureStoragePort {
   final Map<String, String> _store = {};
@@ -33,6 +38,9 @@ class _InMemorySecureStorage implements SecureStoragePort {
 }
 
 class _StubFolderRepo implements FolderRepository {
+  @override
+  Future<List<VaultFolder>> getAllFolders() async => const [];
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -184,6 +192,7 @@ void main() {
   _settingsViewModelTests();
   _vaultFoldersViewModelTests();
   _settingsScreenWidgetTests();
+  _vaultAutoUpdateAndBannerTests();
 }
 
 void _methodChannelTests() {
@@ -484,6 +493,125 @@ void _settingsScreenWidgetTests() {
 
       expect(find.text('Phiên bản ứng dụng'), findsNothing);
       expect(find.text('Kiểm tra cập nhật'), findsNothing);
+      vm.dispose();
+      fake.dispose();
+    });
+  });
+}
+
+AppDependencies _createRouterTestDependencies({
+  required bool isDecoyMode,
+  required _FakeAppUpdateService updateService,
+}) {
+  return AppDependencies(
+    secureStorage: _InMemorySecureStorage(),
+    authRepository: _StubAuthRepo(decoyMode: isDecoyMode),
+    folderRepository: _StubFolderRepo(),
+    mediaRepository: _StubMediaRepo(),
+    noteRepository: _StubNoteRepo(),
+    appUpdateService: updateService,
+  );
+}
+
+void _vaultAutoUpdateAndBannerTests() {
+  group('Vault route auto update and banner', () {
+    testWidgets('vault route triggers auto check once per session in main mode',
+        (tester) async {
+      final fake = _FakeAppUpdateService();
+      final deps = _createRouterTestDependencies(
+        isDecoyMode: false,
+        updateService: fake,
+      );
+      final router1 = createAppRouter(initialLocation: AppRoutes.vault);
+
+      await tester.pumpWidget(
+        Provider<AppDependencies>.value(
+          value: deps,
+          child: MaterialApp.router(theme: AppTheme.light, routerConfig: router1),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(fake.checkCount, 1);
+      expect(deps.hasCheckedUpdateThisSession, isTrue);
+
+      final router2 = createAppRouter(initialLocation: AppRoutes.vault);
+      await tester.pumpWidget(
+        Provider<AppDependencies>.value(
+          value: deps,
+          child: MaterialApp.router(theme: AppTheme.light, routerConfig: router2),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(fake.checkCount, 1);
+      router1.dispose();
+      router2.dispose();
+      fake.dispose();
+    });
+
+    testWidgets('vault route skips auto check in decoy mode', (tester) async {
+      final fake = _FakeAppUpdateService();
+      final deps = _createRouterTestDependencies(
+        isDecoyMode: true,
+        updateService: fake,
+      );
+      final router = createAppRouter(initialLocation: AppRoutes.vault);
+
+      await tester.pumpWidget(
+        Provider<AppDependencies>.value(
+          value: deps,
+          child: MaterialApp.router(theme: AppTheme.light, routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(fake.checkCount, 0);
+      expect(deps.hasCheckedUpdateThisSession, isFalse);
+      router.dispose();
+      fake.dispose();
+    });
+
+    testWidgets('VaultFoldersScreen shows persistent restart banner when downloaded',
+        (tester) async {
+      final fake = _FakeAppUpdateService();
+      final vm = _createFoldersViewModel(appUpdateService: fake);
+      await tester.runAsync(() => vm.loadFolders());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: VaultFoldersScreen(
+            viewModel: vm,
+            onFolderTap: (_) {},
+            onLockTap: () {},
+            onSettingsTap: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bản cập nhật mới đã sẵn sàng'), findsNothing);
+
+      fake.emitDownloaded();
+      await tester.pumpAndSettle();
+
+      final bannerTitle = find.text('Bản cập nhật mới đã sẵn sàng');
+      expect(bannerTitle, findsOneWidget);
+      final bannerRow = find.ancestor(
+        of: bannerTitle,
+        matching: find.byType(Row),
+      );
+      final restartButton = find.descendant(
+        of: bannerRow.first,
+        matching: find.text('Khởi động lại'),
+      );
+      expect(restartButton, findsOneWidget);
+
+      await tester.tap(restartButton);
+      await tester.pump();
+      expect(fake.completeCount, 1);
+
       vm.dispose();
       fake.dispose();
     });

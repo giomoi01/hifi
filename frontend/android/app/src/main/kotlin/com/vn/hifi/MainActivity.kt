@@ -15,13 +15,15 @@ class MainActivity : FlutterActivity() {
     private val iconChannel = "com.vn.hifi/icon"
     private val appUpdateChannel = "com.vn.hifi/app_update"
     private val mediaChannel = "com.vn.hifi/media"
+    private val cryptoChannel = "com.vn.hifi/crypto"
     private var appUpdateHelper: InAppUpdateHelper? = null
     private var videoThumbnailHelper: VideoThumbnailHelper? = null
+    private var cryptoHelper: CryptoHelper? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Enable FLAG_SECURE by default to prevent screenshots and hide content in Recent Apps
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+       // window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -37,6 +39,9 @@ class MainActivity : FlutterActivity() {
         videoThumbnailHelper = VideoThumbnailHelper()
         MethodChannel(messenger, mediaChannel)
             .setMethodCallHandler(::handleMediaMethod)
+        cryptoHelper = CryptoHelper()
+        MethodChannel(messenger, cryptoChannel)
+            .setMethodCallHandler(::handleCryptoMethod)
     }
 
     override fun onResume() {
@@ -56,7 +61,28 @@ class MainActivity : FlutterActivity() {
         appUpdateHelper = null
         videoThumbnailHelper?.dispose()
         videoThumbnailHelper = null
+        cryptoHelper?.dispose()
+        cryptoHelper = null
         super.onDestroy()
+    }
+
+    private fun handleCryptoMethod(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method != "derivePbkdf2") {
+            result.notImplemented()
+            return
+        }
+        val helper = cryptoHelper
+        val password = call.argument<String>("password")
+        val salt = call.argument<ByteArray>("salt")
+        val iterations = call.argument<Int>("iterations")
+        val keyLength = call.argument<Int>("keyLength")
+        if (helper == null || password == null || salt == null ||
+            iterations == null || keyLength == null
+        ) {
+            result.error("INVALID_ARGS", "Missing or invalid PBKDF2 arguments.", null)
+            return
+        }
+        helper.derivePbkdf2(password, salt, iterations, keyLength, result)
     }
 
     private fun handleMediaMethod(call: MethodCall, result: MethodChannel.Result) {

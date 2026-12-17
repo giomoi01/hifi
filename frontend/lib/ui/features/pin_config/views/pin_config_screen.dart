@@ -36,14 +36,24 @@ class PinConfigScreen extends StatelessWidget {
   }
 
   String _subtitleText() {
-    if (viewModel.isConfirmStep) return 'Nhập lại mã PIN để xác nhận';
-    if (viewModel.mode == PinConfigMode.recover) {
-      return 'Nhập mã dự phòng và mã PIN mới (6 chữ số)';
+    if (viewModel.isOldPinStep) return 'Nhập mã PIN hiện tại để xác minh';
+    if (viewModel.isConfirmStep) {
+      return viewModel.mode == PinConfigMode.change
+          ? 'Nhập lại mã PIN mới để xác nhận'
+          : 'Nhập lại mã PIN để xác nhận';
+    }
+    if (viewModel.mode == PinConfigMode.recover &&
+        !viewModel.isRecoveryVerified) {
+      return 'Nhập mã dự phòng 16 ký tự để xác minh';
+    }
+    if (viewModel.mode == PinConfigMode.change ||
+        viewModel.mode == PinConfigMode.recover) {
+      return 'Nhập mã PIN mới (4–8 chữ số)';
     }
     if (viewModel.mode == PinConfigMode.decoy) {
-      return 'Nhập mã PIN phụ (khác PIN chính) để mở Kho giả';
+      return 'Nhập mã PIN phụ (khác PIN chính, 4–8 chữ số)';
     }
-    return 'Nhập mã PIN gồm 6 chữ số';
+    return 'Nhập mã PIN (4–8 chữ số)';
   }
 
   Future<void> _handleSubmit() async {
@@ -71,6 +81,10 @@ class PinConfigScreen extends StatelessWidget {
         return Scaffold(
           backgroundColor: AppColors.surface,
           appBar: AppBar(
+            backgroundColor: AppColors.surface,
+            foregroundColor: AppColors.textPrimary,
+            elevation: 0,
+            surfaceTintColor: Colors.transparent,
             title: Text(
               _titleForMode(viewModel.mode),
               style: PinConfigStyles.appBarTitleStyle,
@@ -90,30 +104,64 @@ class PinConfigScreen extends StatelessWidget {
   }
 
   Widget _buildPinEntryBody() {
-    final activePin = viewModel.isConfirmStep
-        ? viewModel.confirmPin
-        : viewModel.pin;
-    final showRecoveryInput =
-        viewModel.mode == PinConfigMode.recover && !viewModel.isConfirmStep;
-
-    return Column(
-      children: [
-        _buildFormulaCard(),
-        const SizedBox(height: 16),
-        if (showRecoveryInput) ...[
-          _buildRecoveryInputField(),
+    final isRecoveryStep =
+        viewModel.mode == PinConfigMode.recover && !viewModel.isRecoveryVerified;
+    if (isRecoveryStep) {
+      return _buildRecoveryVerificationBody();
+    }
+    final activePin = viewModel.isOldPinStep
+        ? viewModel.oldPinInput
+        : (viewModel.isConfirmStep ? viewModel.confirmPin : viewModel.pin);
+    final canSubmit = activePin.length >= PinConfigViewModel.minPinLength;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final keypad = _buildNumericKeypad();
+        final children = <Widget>[
+          if (viewModel.mode == PinConfigMode.initial) ...[
+            _buildFormulaCard(),
+            const SizedBox(height: 16),
+          ],
+          Text(_subtitleText(), style: PinConfigStyles.subtitleStyle),
           const SizedBox(height: 16),
+          _buildPinDots(activePin.length),
+          const SizedBox(height: 10),
+          _buildErrorBanner(),
+          const SizedBox(height: 12),
+          if (constraints.maxHeight < 480)
+            SizedBox(height: 244, child: keypad)
+          else
+            Expanded(child: keypad),
+          const SizedBox(height: 12),
+          _buildSubmitButton(canSubmit),
+        ];
+        if (constraints.maxHeight < 480) {
+          return SingleChildScrollView(child: Column(children: children));
+        }
+        return Column(children: children);
+      },
+    );
+  }
+
+  Widget _buildRecoveryVerificationBody() {
+    final canVerify = viewModel.recoveryInput.trim().isNotEmpty;
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 12),
+          Text(
+            _subtitleText(),
+            style: PinConfigStyles.subtitleStyle,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16),
+          _buildRecoveryInputField(),
+          const SizedBox(height: 10),
+          _buildErrorBanner(),
+          const SizedBox(height: 16),
+          _buildSubmitButton(canVerify, labelOverride: 'Xác minh mã dự phòng'),
         ],
-        Text(_subtitleText(), style: PinConfigStyles.subtitleStyle),
-        const SizedBox(height: 16),
-        _buildPinDots(activePin.length),
-        const SizedBox(height: 10),
-        _buildErrorBanner(),
-        const SizedBox(height: 12),
-        Expanded(child: _buildNumericKeypad()),
-        const SizedBox(height: 12),
-        _buildSubmitButton(activePin.length == 6),
-      ],
+      ),
     );
   }
 
@@ -129,9 +177,10 @@ class PinConfigScreen extends StatelessWidget {
           SizedBox(width: 8),
           Flexible(
             child: Text(
-              '[ PIN ] + [ = ] → Mở khóa Kho',
+              'Nhập mã PIN rồi bấm [ = ] để mở khóa\n(Ví dụ: 123456 rồi bấm =)',
               style: PinConfigStyles.formulaTextStyle,
-              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              maxLines: 2,
             ),
           ),
         ],
@@ -148,9 +197,10 @@ class PinConfigScreen extends StatelessWidget {
   }
 
   Widget _buildPinDots(int filledCount) {
+    final dotCount = filledCount > 6 ? filledCount : 6;
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
-      children: List.generate(6, (index) {
+      children: List.generate(dotCount, (index) {
         final isFilled = index < filledCount;
         return Container(
           width: PinConfigStyles.pinDotSize,
@@ -234,9 +284,11 @@ class PinConfigScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildSubmitButton(bool isPinComplete) {
+  Widget _buildSubmitButton(bool isReady, {String? labelOverride}) {
+    final buttonText =
+        labelOverride ?? (viewModel.isOldPinStep ? 'Tiếp tục' : 'Xác nhận mã PIN');
     return ElevatedButton(
-      onPressed: (!viewModel.isBusy && isPinComplete) ? _handleSubmit : null,
+      onPressed: (!viewModel.isBusy && isReady) ? _handleSubmit : null,
       style: PinConfigStyles.primaryButtonStyle,
       child: viewModel.isBusy
           ? const SizedBox(
@@ -244,57 +296,63 @@ class PinConfigScreen extends StatelessWidget {
               height: 20,
               child: CircularProgressIndicator(
                 strokeWidth: 2,
-                color: AppColors.onPrimary,
+                color: AppColors.primary,
               ),
             )
-          : const Text('Xác nhận mã PIN'),
+          : Text(buttonText),
     );
   }
 
   Widget _buildRecoveryKeyCard(BuildContext context, String recoveryKey) {
     return Center(
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(20),
-        decoration: PinConfigStyles.recoveryCardDecoration,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.key_rounded, size: 36, color: AppColors.primary),
-            const SizedBox(height: 12),
-            const Text(
-              'Mã dự phòng khôi phục PIN',
-              style: PinConfigStyles.recoveryTitleStyle,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              decoration: PinConfigStyles.recoveryKeyBoxDecoration,
-              child: SelectableText(
-                recoveryKey,
-                style: PinConfigStyles.recoveryKeyTextStyle,
+      child: SingleChildScrollView(
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: PinConfigStyles.recoveryCardDecoration,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.key_rounded, size: 36, color: AppColors.primary),
+              const SizedBox(height: 12),
+              const Text(
+                'Mã dự phòng khôi phục PIN',
+                style: PinConfigStyles.recoveryTitleStyle,
                 textAlign: TextAlign.center,
               ),
-            ),
-            const SizedBox(height: 14),
-            _buildWarningBanner(),
-            const SizedBox(height: 20),
-            OutlinedButton.icon(
-              onPressed: () => _copyRecoveryKey(context, recoveryKey),
-              style: PinConfigStyles.secondaryButtonStyle,
-              icon: const Icon(Icons.copy_rounded, size: 18),
-              label: const Text('Sao chép'),
-            ),
-            const SizedBox(height: 10),
-            ElevatedButton(
-              onPressed: onCompleted,
-              style: PinConfigStyles.primaryButtonStyle,
-              child: const Text('Hoàn tất'),
-            ),
-          ],
+              const SizedBox(height: 12),
+              _buildRecoveryKeyBox(recoveryKey),
+              const SizedBox(height: 14),
+              _buildWarningBanner(),
+              const SizedBox(height: 20),
+              OutlinedButton.icon(
+                onPressed: () => _copyRecoveryKey(context, recoveryKey),
+                style: PinConfigStyles.secondaryButtonStyle,
+                icon: const Icon(Icons.copy_rounded, size: 18),
+                label: const Text('Sao chép'),
+              ),
+              const SizedBox(height: 10),
+              ElevatedButton(
+                onPressed: onCompleted,
+                style: PinConfigStyles.primaryButtonStyle,
+                child: const Text('Hoàn tất'),
+              ),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildRecoveryKeyBox(String recoveryKey) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: PinConfigStyles.recoveryKeyBoxDecoration,
+      child: SelectableText(
+        recoveryKey,
+        style: PinConfigStyles.recoveryKeyTextStyle,
+        textAlign: TextAlign.center,
       ),
     );
   }

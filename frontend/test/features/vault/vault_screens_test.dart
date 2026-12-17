@@ -175,6 +175,7 @@ void main() {
   _testSystemFolderRoutingOnImportAndNote();
   _folderDetailScreenTests();
   _testFolderDetailThumbnailAndVideoBadge();
+  _testFolderDetailNoteFolderFab();
 }
 
 void _vaultFoldersScreenTests() {
@@ -615,5 +616,55 @@ void _testFolderDetailThumbnailAndVideoBadge() {
       expect(baseProvider, isA<MemoryImage>());
     }
     expect(find.text('VIDEO'), findsOneWidget);
+  });
+}
+
+void _testFolderDetailNoteFolderFab() {
+  testWidgets(
+      'FolderDetailScreen in system_note folder shows note_add_outlined FAB and calls onCreateNoteTap',
+      (tester) async {
+    var createNoteTapped = false;
+    final vm = FolderDetailViewModel(
+      folder: const VaultFolder(
+        id: 'sys_note',
+        name: 'Ghi chú mật',
+        type: 'system_note',
+        isSystem: true,
+        createdAt: 4,
+      ),
+      folderRepository: _StubFolderRepository(),
+      mediaRepository: _StubMediaRepository(),
+      noteRepository: _StubNoteRepository(),
+      authRepository: _StubAuthRepository(),
+    );
+    await tester.runAsync(() => vm.loadContent());
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: FolderDetailScreen(
+          viewModel: vm,
+          onItemTap: (_) {},
+          onNoteTap: (_) {},
+          onLockTap: () {},
+          onCreateNoteTap: () => createNoteTapped = true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final fabFinder = find.byType(FloatingActionButton);
+    expect(fabFinder, findsOneWidget);
+    expect(
+      find.descendant(
+        of: fabFinder,
+        matching: find.byIcon(Icons.note_add_outlined),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(fabFinder);
+    await tester.pump();
+    expect(createNoteTapped, isTrue);
   });
 }

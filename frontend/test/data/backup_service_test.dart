@@ -76,8 +76,54 @@ class _InMemoryMediaRepository implements MediaRepository {
     String? originalName,
     String? mimeType,
     int? durationMs,
+  }) =>
+      _storeFile(
+        id: 'item_${++_seq}',
+        sourcePath: sourcePath,
+        folderId: folderId,
+        type: type,
+        masterKey: masterKey,
+        createdAt: 2000 + _seq,
+        originalName: originalName,
+        mimeType: mimeType,
+        durationMs: durationMs,
+      );
+
+  @override
+  Future<VaultItem> restoreFileWithId({
+    required String itemId,
+    required String sourcePath,
+    required String folderId,
+    required VaultItemType type,
+    required Uint8List masterKey,
+    required int createdAt,
+    String? originalName,
+    String? mimeType,
+    int? durationMs,
+  }) =>
+      _storeFile(
+        id: itemId,
+        sourcePath: sourcePath,
+        folderId: folderId,
+        type: type,
+        masterKey: masterKey,
+        createdAt: createdAt,
+        originalName: originalName,
+        mimeType: mimeType,
+        durationMs: durationMs,
+      );
+
+  Future<VaultItem> _storeFile({
+    required String id,
+    required String sourcePath,
+    required String folderId,
+    required VaultItemType type,
+    required Uint8List masterKey,
+    required int createdAt,
+    String? originalName,
+    String? mimeType,
+    int? durationMs,
   }) async {
-    final id = 'item_${++_seq}';
     final encName = '$id.enc';
     final plainBytes = await File(sourcePath).readAsBytes();
     final encrypted = await cryptoService.encryptBytes(plainBytes, masterKey);
@@ -92,7 +138,7 @@ class _InMemoryMediaRepository implements MediaRepository {
       sizeBytes: plainBytes.length,
       mimeType: mimeType ?? 'image/png',
       durationMs: durationMs,
-      createdAt: 2000 + _seq,
+      createdAt: createdAt,
     );
     items[id] = item;
     return item;
@@ -284,6 +330,19 @@ void _backupExportAndRestoreTests(_BackupTestHarness Function() getHarness) {
       final decrypted = await h.mediaRepo
           .decryptItemBytes(item: restoredItem, masterKey: newKey);
       expect(decrypted, equals(seeded.plainBytes));
+
+      final secondSummary = await h.backupService.restoreBackup(
+        sourceFilePath: seeded.hifiPath,
+        password: 'StrongPass#2026',
+        targetMasterKey: newKey,
+        folderRepository: h.folderRepo,
+        mediaRepository: h.mediaRepo,
+        noteRepository: h.noteRepo,
+      );
+      expect(secondSummary.foldersRestored, 0);
+      expect(secondSummary.notesRestored, 0);
+      expect(secondSummary.itemsRestored, 0);
+      expect(h.mediaRepo.items.length, 1);
     });
   });
 }

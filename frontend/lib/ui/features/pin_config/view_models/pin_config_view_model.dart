@@ -21,6 +21,7 @@ class PinConfigViewModel extends ChangeNotifier {
   String _oldPin = '';
   bool _isConfirmStep = false;
   bool _isRecoveryVerified = false;
+  bool _isOldPinVerified;
   bool _isBusy = false;
   String? _errorMessage;
   String? _generatedRecoveryKey;
@@ -30,7 +31,8 @@ class PinConfigViewModel extends ChangeNotifier {
     required this._mode,
     this._databaseService,
     String? currentPin,
-  })  : _oldPin = currentPin ?? '';
+  })  : _oldPin = currentPin ?? '',
+        _isOldPinVerified = currentPin != null && currentPin.isNotEmpty;
 
   /// Active configuration mode.
   PinConfigMode get mode => _mode;
@@ -46,6 +48,12 @@ class PinConfigViewModel extends ChangeNotifier {
 
   /// Whether the Recovery Key has been verified in [PinConfigMode.recover].
   bool get isRecoveryVerified => _isRecoveryVerified;
+
+  /// Whether the flow is currently verifying the current PIN before setting a new one.
+  bool get isOldPinStep => _mode == PinConfigMode.change && !_isOldPinVerified;
+
+  /// Current PIN entry while verifying the existing PIN in [PinConfigMode.change].
+  String get oldPinInput => _oldPin;
 
   /// Current validation or authentication error message, if any.
   String? get errorMessage => _errorMessage;
@@ -66,6 +74,13 @@ class PinConfigViewModel extends ChangeNotifier {
     if (code < 48 || code > 57) return;
 
     _errorMessage = null;
+    if (isOldPinStep) {
+      if (_oldPin.length < maxPinLength) {
+        _oldPin = '$_oldPin$d';
+        notifyListeners();
+      }
+      return;
+    }
     if (_isConfirmStep) {
       if (_confirmPin.length < maxPinLength) {
         _confirmPin = '$_confirmPin$d';
@@ -83,6 +98,13 @@ class PinConfigViewModel extends ChangeNotifier {
   void backspace() {
     if (_isBusy) return;
     _errorMessage = null;
+    if (isOldPinStep) {
+      if (_oldPin.isNotEmpty) {
+        _oldPin = _oldPin.substring(0, _oldPin.length - 1);
+        notifyListeners();
+      }
+      return;
+    }
     if (_isConfirmStep) {
       if (_confirmPin.isNotEmpty) {
         _confirmPin = _confirmPin.substring(0, _confirmPin.length - 1);
@@ -100,7 +122,9 @@ class PinConfigViewModel extends ChangeNotifier {
   void clearPin() {
     if (_isBusy) return;
     _errorMessage = null;
-    if (_isConfirmStep) {
+    if (isOldPinStep) {
+      _oldPin = '';
+    } else if (_isConfirmStep) {
       _confirmPin = '';
     } else {
       _pin = '';
@@ -118,6 +142,7 @@ class PinConfigViewModel extends ChangeNotifier {
   /// Sets the current PIN when changing PIN in [PinConfigMode.change].
   void setOldPin(String value) {
     _oldPin = value;
+    _isOldPinVerified = value.isNotEmpty;
     _errorMessage = null;
     notifyListeners();
   }
@@ -137,10 +162,34 @@ class PinConfigViewModel extends ChangeNotifier {
     if (_mode == PinConfigMode.recover && !_isRecoveryVerified) {
       return _verifyRecoveryStep();
     }
+    if (isOldPinStep) {
+      return _verifyOldPinStep();
+    }
     if (!_isConfirmStep) {
       return _advanceToConfirmStep();
     }
     return _submitConfirmedPin();
+  }
+
+  Future<bool> _verifyOldPinStep() async {
+    if (_authRepository.isDecoyMode) {
+      _setError('Không thể đổi mã PIN chính ở chế độ Kho giả.');
+      return false;
+    }
+    if (_oldPin.length < minPinLength || _oldPin.length > maxPinLength) {
+      _setError('Mã PIN hiện tại phải từ $minPinLength đến $maxPinLength chữ số.');
+      return false;
+    }
+    return _runBusy(() async {
+      final valid = await _authRepository.verifyPin(_oldPin);
+      if (!valid) {
+        _oldPin = '';
+        _setError('Mã PIN hiện tại không đúng.');
+        return false;
+      }
+      _isOldPinVerified = true;
+      return false;
+    });
   }
 
   Future<bool> _verifyRecoveryStep() async {
@@ -184,6 +233,10 @@ class PinConfigViewModel extends ChangeNotifier {
         _generatedRecoveryKey = await _authRepository.setupPin(_pin);
         return true;
       case PinConfigMode.change:
+        if (_authRepository.isDecoyMode) {
+          _setError('Không thể đổi mã PIN chính ở chế độ Kho giả.');
+          return false;
+        }
         final changed = await _authRepository.changePin(_oldPin, _pin);
         if (!changed) {
           _setError('Không thể đổi mã PIN. Vui lòng kiểm tra mã PIN hiện tại.');

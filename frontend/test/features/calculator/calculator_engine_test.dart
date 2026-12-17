@@ -49,11 +49,14 @@ void main() {
     });
 
     test('returns error text on division by zero and recovers on next digit', () {
-      _pressSequence(engine, ['9', '÷', '0', '=']);
-      expect(engine.display, CalculatorEngine.errorText);
+      _pressSequence(engine, ['3', '÷', '0', '=']);
+      expect(engine.display, CalculatorEngine.divisionByZeroText);
+      expect(engine.display, 'Không chia được cho 0');
+      expect(engine.isError, isTrue);
 
       engine.pressKey('5');
       expect(engine.display, '5');
+      expect(engine.isError, isFalse);
     });
 
     test('handles backspace (⌫), clear (AC), and decimal point (.)', () {

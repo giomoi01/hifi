@@ -1,4 +1,5 @@
 import AVFoundation
+import CommonCrypto
 import Flutter
 import UIKit
 
@@ -7,6 +8,7 @@ import UIKit
   private var privacyBlurView: UIVisualEffectView?
   private let iconChannelName = "com.vn.hifi/icon"
   private let mediaChannelName = "com.vn.hifi/media"
+  private let cryptoChannelName = "com.vn.hifi/crypto"
 
   override func application(
     _ application: UIApplication,
@@ -20,6 +22,69 @@ import UIKit
     let messenger = engineBridge.applicationRegistrar.messenger()
     registerIconChannel(messenger: messenger)
     registerMediaChannel(messenger: messenger)
+    registerCryptoChannel(messenger: messenger)
+  }
+
+  private func registerCryptoChannel(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: cryptoChannelName, binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      self?.handleCryptoMethod(call: call, result: result)
+    }
+  }
+
+  private func handleCryptoMethod(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "derivePbkdf2" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    guard let args = call.arguments as? [String: Any],
+          let password = args["password"] as? String,
+          let saltData = args["salt"] as? FlutterStandardTypedData,
+          let iterations = args["iterations"] as? Int,
+          let keyLength = args["keyLength"] as? Int,
+          iterations > 0,
+          keyLength > 0 else {
+      result(FlutterError(code: "INVALID_ARGS", message: "Missing or invalid PBKDF2 arguments.", details: nil))
+      return
+    }
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let derived = self?.derivePbkdf2(
+        password: password,
+        salt: saltData.data,
+        iterations: iterations,
+        keyLength: keyLength
+      )
+      DispatchQueue.main.async {
+        if let derived = derived {
+          result(FlutterStandardTypedData(bytes: derived))
+        } else {
+          result(FlutterError(code: "PBKDF2_ERROR", message: "CCKeyDerivationPBKDF failed.", details: nil))
+        }
+      }
+    }
+  }
+
+  private func derivePbkdf2(password: String, salt: Data, iterations: Int, keyLength: Int) -> Data? {
+    let passwordBytes = Array(password.utf8)
+    let saltBytes = [UInt8](salt)
+    var derivedKey = [UInt8](repeating: 0, count: keyLength)
+    let status = passwordBytes.withUnsafeBytes { passRaw in
+      saltBytes.withUnsafeBytes { saltRaw in
+        CCKeyDerivationPBKDF(
+          CCPBKDFAlgorithm(kCCPBKDF2),
+          passRaw.baseAddress?.assumingMemoryBound(to: Int8.self),
+          passwordBytes.count,
+          saltRaw.baseAddress?.assumingMemoryBound(to: UInt8.self),
+          saltBytes.count,
+          CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
+          UInt32(iterations),
+          &derivedKey,
+          keyLength
+        )
+      }
+    }
+    guard status == kCCSuccess else { return nil }
+    return Data(derivedKey)
   }
 
   private func registerMediaChannel(messenger: FlutterBinaryMessenger) {

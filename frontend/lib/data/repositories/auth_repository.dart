@@ -268,20 +268,36 @@ class AuthRepository {
     required String wrapSaltKey,
     required String wrappedKeyKey,
   }) async {
-    final matched = await _matchesStoredSecret(
-      secret,
-      hashKey: hashKey,
-      saltKey: saltKey,
+    final values = await Future.wait([
+      _secureStorage.read(key: hashKey),
+      _secureStorage.read(key: saltKey),
+      _secureStorage.read(key: wrapSaltKey),
+      _secureStorage.read(key: wrappedKeyKey),
+    ]);
+    final hashB64 = values[0];
+    final saltB64 = values[1];
+    final wrapSaltB64 = values[2];
+    final wrappedB64 = values[3];
+    if (hashB64 == null ||
+        saltB64 == null ||
+        wrapSaltB64 == null ||
+        wrappedB64 == null) {
+      return null;
+    }
+
+    final expectedHash = base64Decode(hashB64);
+    final authSalt = base64Decode(saltB64);
+    final wrapSalt = base64Decode(wrapSaltB64);
+    final derivedKeys = await Future.wait([
+      _cryptoService.deriveKey(secret, authSalt),
+      _cryptoService.deriveKey(secret, wrapSalt),
+    ]);
+    if (!_constantTimeEquals(derivedKeys[0], expectedHash)) return null;
+
+    return _cryptoService.decryptBytes(
+      base64Decode(wrappedB64),
+      derivedKeys[1],
     );
-    if (!matched) return null;
-
-    final wrapSaltB64 = await _secureStorage.read(key: wrapSaltKey);
-    final wrappedB64 = await _secureStorage.read(key: wrappedKeyKey);
-    if (wrapSaltB64 == null || wrappedB64 == null) return null;
-
-    final wrapKey =
-        await _cryptoService.deriveKey(secret, base64Decode(wrapSaltB64));
-    return _cryptoService.decryptBytes(base64Decode(wrappedB64), wrapKey);
   }
 
   String _generateRecoveryKey() {
