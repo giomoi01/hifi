@@ -137,6 +137,11 @@ class _CryptoTempMediaRepository implements MediaRepository {
     String? originalName,
     String? mimeType,
     int? durationMs,
+    String? sourceUri,
+    String? sourceRelativePath,
+    String? sourceAlbum,
+    int? originalCreatedAt,
+    String? precomputedHash,
   }) async {
     _counter++;
     final id = 'item_$_counter';
@@ -239,6 +244,9 @@ class _CryptoTempMediaRepository implements MediaRepository {
       await _storage.deleteEncryptedFile(item.encryptedFileName);
     }
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {

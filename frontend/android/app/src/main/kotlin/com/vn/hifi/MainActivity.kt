@@ -18,6 +18,7 @@ class MainActivity : FlutterActivity() {
     private val cryptoChannel = "com.vn.hifi/crypto"
     private var appUpdateHelper: InAppUpdateHelper? = null
     private var videoThumbnailHelper: VideoThumbnailHelper? = null
+    private var galleryMediaHelper: GalleryMediaHelper? = null
     private var cryptoHelper: CryptoHelper? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,11 +38,20 @@ class MainActivity : FlutterActivity() {
         appUpdateHelper = InAppUpdateHelper(this, updateChannel)
         updateChannel.setMethodCallHandler(::handleAppUpdateMethod)
         videoThumbnailHelper = VideoThumbnailHelper()
+        galleryMediaHelper = GalleryMediaHelper(this).apply {
+            handleIncomingShareIntent(intent)
+        }
         MethodChannel(messenger, mediaChannel)
             .setMethodCallHandler(::handleMediaMethod)
         cryptoHelper = CryptoHelper()
         MethodChannel(messenger, cryptoChannel)
             .setMethodCallHandler(::handleCryptoMethod)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        galleryMediaHelper?.handleIncomingShareIntent(intent)
     }
 
     override fun onResume() {
@@ -53,7 +63,21 @@ class MainActivity : FlutterActivity() {
         if (appUpdateHelper?.onActivityResult(requestCode, resultCode, data) == true) {
             return
         }
+        if (galleryMediaHelper?.onActivityResult(requestCode, resultCode, data) == true) {
+            return
+        }
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (galleryMediaHelper?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     override fun onDestroy() {
@@ -61,6 +85,8 @@ class MainActivity : FlutterActivity() {
         appUpdateHelper = null
         videoThumbnailHelper?.dispose()
         videoThumbnailHelper = null
+        galleryMediaHelper?.dispose()
+        galleryMediaHelper = null
         cryptoHelper?.dispose()
         cryptoHelper = null
         super.onDestroy()
@@ -86,19 +112,96 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handleMediaMethod(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method != "extractVideoThumbnail") {
-            result.notImplemented()
-            return
+        when (call.method) {
+            "extractVideoThumbnail" -> {
+                val helper = videoThumbnailHelper
+                val path = call.argument<String>("path")
+                if (helper == null || path.isNullOrBlank()) {
+                    result.success(null)
+                    return
+                }
+                val maxSize = call.argument<Int>("maxSize") ?: 480
+                val quality = call.argument<Int>("quality") ?: 75
+                helper.extractVideoThumbnail(path, maxSize, quality, result)
+            }
+            "requestMediaPermission" -> {
+                val type = call.argument<String>("type") ?: "image"
+                galleryMediaHelper?.requestMediaPermission(type, result)
+                    ?: result.error("UNAVAILABLE", "Media helper unavailable.", null)
+            }
+            "listGalleryAlbums" -> {
+                val type = call.argument<String>("type") ?: "image"
+                galleryMediaHelper?.listGalleryAlbums(type, result)
+                    ?: result.success(emptyList<Map<String, Any?>>())
+            }
+            "listGalleryMedia" -> {
+                val type = call.argument<String>("type") ?: "image"
+                val albumId = call.argument<String>("albumId")
+                val limit = call.argument<Int>("limit") ?: 60
+                val offset = call.argument<Int>("offset") ?: 0
+                galleryMediaHelper?.listGalleryMedia(type, albumId, limit, offset, result)
+                    ?: result.success(emptyList<Map<String, Any?>>())
+            }
+            "loadGalleryThumbnail" -> {
+                val uri = call.argument<String>("uri") ?: ""
+                val size = call.argument<Int>("size") ?: 256
+                if (uri.isBlank()) {
+                    result.success(null)
+                } else {
+                    galleryMediaHelper?.loadGalleryThumbnail(uri, size, result) ?: result.success(null)
+                }
+            }
+            "copyUriToTemp" -> {
+                val uri = call.argument<String>("uri") ?: ""
+                val fileName = call.argument<String>("fileName")
+                galleryMediaHelper?.copyUriToTemp(uri, fileName, result)
+                    ?: result.error("UNAVAILABLE", "Media helper unavailable.", null)
+            }
+            "pickDocumentsWithSaf" -> {
+                val allowMultiple = call.argument<Boolean>("allowMultiple") ?: true
+                galleryMediaHelper?.pickDocumentsWithSaf(allowMultiple, result)
+                    ?: result.success(emptyList<Map<String, Any?>>())
+            }
+            "deleteOriginalByUris" -> {
+                val uris = call.argument<List<String>>("uris") ?: emptyList()
+                val isDocument = call.argument<Boolean>("isDocument") ?: false
+                galleryMediaHelper?.deleteOriginalByUris(uris, isDocument, result)
+                    ?: result.success("failed")
+            }
+            "restoreMediaToGallery" -> {
+                val tempPlainPath = call.argument<String>("tempPlainPath") ?: ""
+                val displayName = call.argument<String>("displayName") ?: "restored_file"
+                val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                val type = call.argument<String>("type") ?: "image"
+                val relativePath = call.argument<String>("relativePath")
+                val originalCreatedAt = call.argument<Number>("originalCreatedAt")?.toLong()
+                galleryMediaHelper?.restoreMediaToGallery(
+                    tempPlainPath,
+                    displayName,
+                    mimeType,
+                    type,
+                    relativePath,
+                    originalCreatedAt,
+                    result,
+                ) ?: result.error("UNAVAILABLE", "Media helper unavailable.", null)
+            }
+            "renderPdfPageCount" -> {
+                val path = call.argument<String>("path") ?: ""
+                galleryMediaHelper?.renderPdfPageCount(path, result) ?: result.success(0)
+            }
+            "renderPdfPage" -> {
+                val path = call.argument<String>("path") ?: ""
+                val pageIndex = call.argument<Int>("pageIndex") ?: 0
+                val targetWidth = call.argument<Int>("targetWidth") ?: 1080
+                galleryMediaHelper?.renderPdfPage(path, pageIndex, targetWidth, result)
+                    ?: result.success(null)
+            }
+            "consumePendingSharedFiles" -> {
+                galleryMediaHelper?.consumePendingSharedFiles(result)
+                    ?: result.success(emptyList<Map<String, Any?>>())
+            }
+            else -> result.notImplemented()
         }
-        val helper = videoThumbnailHelper
-        val path = call.argument<String>("path")
-        if (helper == null || path.isNullOrBlank()) {
-            result.success(null)
-            return
-        }
-        val maxSize = call.argument<Int>("maxSize") ?: 480
-        val quality = call.argument<Int>("quality") ?: 75
-        helper.extractVideoThumbnail(path, maxSize, quality, result)
     }
 
     private fun handleAppUpdateMethod(call: MethodCall, result: MethodChannel.Result) {

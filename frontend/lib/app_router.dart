@@ -149,6 +149,7 @@ Widget _buildVaultRoute(BuildContext context, GoRouterState state) {
         authRepository: deps.authRepository,
         appUpdateService: deps.appUpdateService,
       )..loadFolders();
+      unawaited(viewModel.loadPendingSharedFiles(deps.nativeMediaService));
       if (!deps.hasCheckedUpdateThisSession &&
           !deps.authRepository.isDecoyMode) {
         deps.hasCheckedUpdateThisSession = true;
@@ -296,6 +297,7 @@ Widget _buildDocumentViewerRoute(BuildContext context, GoRouterState state) {
       item: item,
       mediaRepository: deps.mediaRepository,
       authRepository: deps.authRepository,
+      nativeMediaService: deps.nativeMediaService,
     )..load(),
     child: Builder(
       builder: (context) => DocumentViewerScreen(

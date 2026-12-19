@@ -199,8 +199,12 @@ Future<void> _encryptFileCtr(
   final cipher = AesCtr.with256bits(macAlgorithm: MacAlgorithm.empty);
   final iv = Uint8List.fromList(cipher.newNonce());
   final secretKey = SecretKey(key);
-  final source = await File(sourcePath).open(mode: FileMode.read);
-  final dest = await File(destPath).open(mode: FileMode.write);
+  final tmpPath = '$destPath.tmp';
+  final sourceFile = File(sourcePath);
+  final sourceLength = await sourceFile.length();
+  final source = await sourceFile.open(mode: FileMode.read);
+  final dest = await File(tmpPath).open(mode: FileMode.write);
+  var completed = false;
   try {
     await dest.writeFrom(iv);
     await _processFileChunks(
@@ -211,10 +215,27 @@ Future<void> _encryptFileCtr(
       cipher: cipher,
       encrypt: true,
     );
+    await dest.flush();
+    completed = true;
   } finally {
     await source.close();
     await dest.close();
   }
+
+  final tmpFile = File(tmpPath);
+  if (!completed) {
+    if (await tmpFile.exists()) await tmpFile.delete();
+    return;
+  }
+  final encryptedLength = await tmpFile.length();
+  if (encryptedLength != CryptoService.ctrIvLength + sourceLength) {
+    if (await tmpFile.exists()) await tmpFile.delete();
+    throw FileSystemException(
+      'Encrypted file size mismatch ($encryptedLength != ${CryptoService.ctrIvLength + sourceLength}).',
+      destPath,
+    );
+  }
+  await tmpFile.rename(destPath);
 }
 
 Future<void> _decryptFileCtr(
@@ -239,6 +260,7 @@ Future<void> _decryptFileCtr(
       cipher: cipher,
       encrypt: false,
     );
+    await dest.flush();
   } finally {
     await source.close();
     await dest.close();

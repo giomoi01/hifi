@@ -4,6 +4,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../../../data/services/auto_lock_guard.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/vault_action_dialogs.dart';
 import '../view_models/video_player_view_model.dart';
 import 'video_player_styles.dart';
 
@@ -346,13 +347,24 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
             child: OutlinedButton.icon(
               onPressed: widget.viewModel.isLoading
                   ? null
+                  : () => _handleUnhide(context),
+              style: VideoPlayerStyles.exportButtonStyle,
+              icon: const Icon(Icons.lock_open_outlined, size: 18),
+              label: const Text('Bỏ ẩn'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: widget.viewModel.isLoading
+                  ? null
                   : () => _handleExport(context),
               style: VideoPlayerStyles.exportButtonStyle,
               icon: const Icon(Icons.file_download_outlined, size: 18),
               label: const Text('Xuất'),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
           Expanded(
             child: FilledButton.icon(
               onPressed: widget.viewModel.isLoading
@@ -366,6 +378,39 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _handleUnhide(BuildContext context) async {
+    final choice = await VaultActionDialogs.askUnhideDestination(
+      context,
+      itemCount: 1,
+      originalHint: widget.viewModel.item.sourceAlbum ??
+          widget.viewModel.item.sourceRelativePath,
+    );
+    if (choice == null || !context.mounted) return;
+
+    String? customDir;
+    if (choice == UnhideDestinationChoice.customDirectory) {
+      customDir = widget.onPickDirectory != null
+          ? await widget.onPickDirectory!()
+          : (await AutoLockGuard.runWithoutAutoLock(
+              () => FilePicker.pickDirectory(),
+            ))
+              ?.toFilePath();
+      if (customDir == null || customDir.isEmpty) return;
+    }
+
+    final result = await widget.viewModel.unhideItem(customDir: customDir);
+    if (result != null &&
+        context.mounted &&
+        widget.viewModel.errorMessage == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Đã bỏ ẩn về ${result.destinations.first}'),
+        ),
+      );
+      widget.onDeleted();
+    }
   }
 
   Future<void> _handleExport(BuildContext context) async {

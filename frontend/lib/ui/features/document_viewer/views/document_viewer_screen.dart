@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../data/services/auto_lock_guard.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/vault_action_dialogs.dart';
 import '../view_models/document_viewer_view_model.dart';
 import 'document_viewer_styles.dart';
 
@@ -143,6 +144,15 @@ class DocumentViewerScreen extends StatelessWidget {
   }
 
   Widget _buildPreviewCard() {
+    if (viewModel.pdfPageBytes != null) {
+      return _buildPdfPreviewCard();
+    }
+    if (viewModel.docxContent != null) {
+      return _buildDocxPreviewCard();
+    }
+    if (viewModel.xlsxContent != null) {
+      return _buildXlsxPreviewCard();
+    }
     final text = viewModel.textPreview;
     if (text == null) {
       return Container(
@@ -150,7 +160,7 @@ class DocumentViewerScreen extends StatelessWidget {
         decoration: DocumentViewerStyles.cardDecoration,
         child: const Text(
           'Tệp nhị phân không hỗ trợ xem trước văn bản trực tiếp. '
-          'Vui lòng nhấn "Xuất" để mở bằng ứng dụng ngoài.',
+          'Vui lòng nhấn "Bỏ ẩn" hoặc "Xuất" để mở bằng ứng dụng ngoài.',
           style: DocumentViewerStyles.metaTextStyle,
         ),
       );
@@ -166,6 +176,128 @@ class DocumentViewerScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildPdfPreviewCard() {
+    final current = viewModel.pdfCurrentPage + 1;
+    final total = viewModel.pdfPageCount;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: DocumentViewerStyles.cardDecoration,
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              IconButton(
+                onPressed: viewModel.pdfCurrentPage > 0
+                    ? () => viewModel.loadPdfPage(viewModel.pdfCurrentPage - 1)
+                    : null,
+                icon: const Icon(Icons.chevron_left),
+              ),
+              Text(
+                'Trang $current / $total',
+                style: DocumentViewerStyles.metaTextStyle,
+              ),
+              IconButton(
+                onPressed: viewModel.pdfCurrentPage + 1 < total
+                    ? () => viewModel.loadPdfPage(viewModel.pdfCurrentPage + 1)
+                    : null,
+                icon: const Icon(Icons.chevron_right),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          InteractiveViewer(
+            minScale: 0.8,
+            maxScale: 4.0,
+            child: Image.memory(viewModel.pdfPageBytes!, fit: BoxFit.contain),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDocxPreviewCard() {
+    final paragraphs = viewModel.docxContent!.paragraphs;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: DocumentViewerStyles.cardDecoration,
+      child: paragraphs.isEmpty
+          ? const Text('Tài liệu Word trống.', style: DocumentViewerStyles.metaTextStyle)
+          : SelectableText(
+              paragraphs.join('\n\n'),
+              style: DocumentViewerStyles.previewTextStyle,
+            ),
+    );
+  }
+
+  Widget _buildXlsxPreviewCard() {
+    final sheets = viewModel.xlsxContent!.sheets;
+    final active = sheets[viewModel.selectedSheetIndex];
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: DocumentViewerStyles.cardDecoration,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (sheets.length > 1)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < sheets.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8, bottom: 10),
+                      child: ChoiceChip(
+                        label: Text(sheets[i].name),
+                        selected: i == viewModel.selectedSheetIndex,
+                        onSelected: (_) => viewModel.selectXlsxSheet(i),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          if (active.rows.isEmpty)
+            const Text('Trang tính trống.', style: DocumentViewerStyles.metaTextStyle)
+          else
+            Builder(
+              builder: (_) {
+                final maxCols = active.rows.fold<int>(
+                  0,
+                  (m, r) => r.length > m ? r.length : m,
+                );
+                final headers = active.rows.first;
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: DataTable(
+                    headingRowHeight: 38,
+                    dataRowMinHeight: 34,
+                    dataRowMaxHeight: 52,
+                    columns: List.generate(
+                      maxCols,
+                      (colIdx) => DataColumn(
+                        label: Text(
+                          colIdx < headers.length ? headers[colIdx] : '',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                    rows: active.rows.skip(1).map((row) {
+                      return DataRow(
+                        cells: List.generate(
+                          maxCols,
+                          (c) => DataCell(Text(c < row.length ? row[c] : '')),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBottomBar(BuildContext context) {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
@@ -175,13 +307,23 @@ class DocumentViewerScreen extends StatelessWidget {
           Expanded(
             child: OutlinedButton.icon(
               onPressed:
+                  viewModel.isLoading ? null : () => _handleUnhide(context),
+              style: DocumentViewerStyles.exportButtonStyle,
+              icon: const Icon(Icons.lock_open_outlined, size: 18),
+              label: const Text('Bỏ ẩn'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed:
                   viewModel.isLoading ? null : () => _handleExport(context),
               style: DocumentViewerStyles.exportButtonStyle,
               icon: const Icon(Icons.file_download_outlined, size: 18),
               label: const Text('Xuất'),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
           Expanded(
             child: FilledButton.icon(
               onPressed:
@@ -194,6 +336,36 @@ class DocumentViewerScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _handleUnhide(BuildContext context) async {
+    final choice = await VaultActionDialogs.askUnhideDestination(
+      context,
+      itemCount: 1,
+      originalHint: viewModel.item.sourceRelativePath,
+    );
+    if (choice == null || !context.mounted) return;
+
+    String? customDir;
+    if (choice == UnhideDestinationChoice.customDirectory) {
+      customDir = onPickDirectory != null
+          ? await onPickDirectory!()
+          : (await AutoLockGuard.runWithoutAutoLock(
+              () => FilePicker.pickDirectory(),
+            ))
+              ?.toFilePath();
+      if (customDir == null || customDir.isEmpty) return;
+    }
+
+    final result = await viewModel.unhideItem(customDir: customDir);
+    if (result != null && context.mounted && viewModel.errorMessage == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Đã bỏ ẩn về ${result.destinations.first}'),
+        ),
+      );
+      onDeleted();
+    }
   }
 
   Future<void> _handleExport(BuildContext context) async {

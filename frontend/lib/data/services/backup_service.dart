@@ -154,9 +154,9 @@ class BackupService {
     VaultItem item,
     Uint8List masterKey,
   ) async {
-    if (item.type == VaultItemType.video) {
-      final encPath =
-          await _storageService.getEncryptedFilePath(item.encryptedFileName);
+    if (item.usesCtrStream) {
+      final encPath = await _storageService
+          .findExistingEncryptedFilePath(item.encryptedFileName);
       final tempFile = File(
         p.join(
           Directory.systemTemp.path,

@@ -9,11 +9,12 @@ typedef DatabaseOpener = Future<Database> Function(
   int? version,
   OnDatabaseConfigureFn? onConfigure,
   OnDatabaseCreateFn? onCreate,
+  OnDatabaseVersionChangeFn? onUpgrade,
 });
 
 /// Manages the lifecycle and schema of the SQLCipher encrypted database.
 class DatabaseService {
-  static const int _schemaVersion = 1;
+  static const int _schemaVersion = 4;
 
   static const List<({String id, String name, String type})> _systemFolders = [
     (id: 'sys_image', name: 'Ảnh', type: 'system_image'),
@@ -51,6 +52,7 @@ class DatabaseService {
       version: _schemaVersion,
       onConfigure: _onConfigure,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
   }
 
@@ -78,6 +80,34 @@ class DatabaseService {
     await _seedSystemFolders(db);
   }
 
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute('ALTER TABLE items ADD COLUMN source_uri TEXT');
+      await db.execute(
+        'ALTER TABLE items ADD COLUMN source_relative_path TEXT',
+      );
+      await db.execute('ALTER TABLE items ADD COLUMN source_album TEXT');
+      await db.execute(
+        'ALTER TABLE items ADD COLUMN original_created_at INTEGER',
+      );
+    }
+    if (oldVersion < 3) {
+      await db.execute('ALTER TABLE items ADD COLUMN cipher_mode TEXT');
+      await db.execute(
+        "UPDATE items SET cipher_mode = 'ctr' WHERE type = 'video' AND cipher_mode IS NULL",
+      );
+      await db.execute(
+        "UPDATE items SET cipher_mode = 'gcm' WHERE type != 'video' AND cipher_mode IS NULL",
+      );
+    }
+    if (oldVersion < 4) {
+      await db.execute('ALTER TABLE items ADD COLUMN content_hash TEXT');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_items_hash ON items (content_hash)',
+      );
+    }
+  }
+
   Future<void> _createTables(Database db) async {
     await db.execute('''
       CREATE TABLE folders (
@@ -100,6 +130,12 @@ class DatabaseService {
         mime_type TEXT NOT NULL,
         duration_ms INTEGER,
         created_at INTEGER NOT NULL,
+        source_uri TEXT,
+        source_relative_path TEXT,
+        source_album TEXT,
+        original_created_at INTEGER,
+        cipher_mode TEXT,
+        content_hash TEXT,
         FOREIGN KEY (folder_id) REFERENCES folders (id) ON DELETE CASCADE
       )
     ''');
@@ -117,6 +153,7 @@ class DatabaseService {
     ''');
 
     await db.execute('CREATE INDEX idx_items_folder ON items (folder_id)');
+    await db.execute('CREATE INDEX idx_items_hash ON items (content_hash)');
     await db.execute('CREATE INDEX idx_notes_folder ON notes (folder_id)');
   }
 

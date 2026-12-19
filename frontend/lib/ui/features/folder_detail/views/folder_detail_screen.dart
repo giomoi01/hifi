@@ -9,6 +9,7 @@ import '../../../../domain/models/vault_folder.dart';
 import '../../../../domain/models/vault_item.dart';
 import '../../../../domain/models/vault_note.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/vault_action_dialogs.dart';
 import '../view_models/folder_detail_view_model.dart';
 import 'folder_detail_styles.dart';
 
@@ -125,12 +126,25 @@ class FolderDetailScreen extends StatelessWidget {
 
     return Column(
       children: [
-        if (viewModel.isBusy)
-          const LinearProgressIndicator(
+        if (viewModel.isBusy) ...[
+          LinearProgressIndicator(
+            value: viewModel.progress,
             color: AppColors.primary,
             backgroundColor: AppColors.surfaceVariant,
-            minHeight: 2,
+            minHeight: 3,
           ),
+          if (viewModel.progressText != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  viewModel.progressText!,
+                  style: FolderDetailStyles.itemMetaStyle,
+                ),
+              ),
+            ),
+        ],
         if (viewModel.errorMessage != null)
           _buildErrorBanner(viewModel.errorMessage!),
         Expanded(
@@ -264,6 +278,7 @@ class FolderDetailScreen extends StatelessWidget {
           );
         }
         return _ItemGridCard(
+          key: ValueKey(item.id),
           item: item,
           thumbnailBytes: thumbnailBytes,
           isSelectionMode: viewModel.isSelectionMode,
@@ -287,14 +302,24 @@ class FolderDetailScreen extends StatelessWidget {
       decoration: FolderDetailStyles.bottomActionBarDecoration,
       child: Row(
         children: [
+          if (canExport || !viewModel.isNoteFolder) ...[
+            Expanded(
+              child: OutlinedButton(
+                onPressed: canExport ? () => _handleUnhide(context) : null,
+                style: FolderDetailStyles.secondaryActionStyle,
+                child: const Text('Bỏ ẩn', overflow: TextOverflow.ellipsis),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
           Expanded(
             child: OutlinedButton(
               onPressed: canExport ? () => _handleExport(context) : null,
               style: FolderDetailStyles.secondaryActionStyle,
-              child: const Text('Xuất ra máy', overflow: TextOverflow.ellipsis),
+              child: const Text('Xuất', overflow: TextOverflow.ellipsis),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           Expanded(
             child: OutlinedButton(
               onPressed: canMove ? () => _showMoveDialog(context) : null,
@@ -339,35 +364,126 @@ class FolderDetailScreen extends StatelessWidget {
   }
 
   Future<void> _handleImport(BuildContext context) async {
-    final type = _resolveImportType();
-    final usedDefaultPicker = onPickFiles == null;
-    final paths = usedDefaultPicker
-        ? await _defaultPickFiles(type)
-        : await onPickFiles!(type);
-    if (paths == null || paths.isEmpty) return;
+    final type = await _resolveImportType(context);
+    if (type == null || !context.mounted) return;
+    if (onPickFiles != null) {
+      final paths = await onPickFiles!(type);
+      if (paths == null || paths.isEmpty) return;
+      final importedCount = await viewModel.importFiles(paths, type);
+      if (importedCount > 0 && context.mounted) {
+        await _showImportReminderDialog(context, importedCount);
+      }
+      return;
+    }
 
-    final importedCount = await viewModel.importFiles(paths, type);
-    if (usedDefaultPicker) {
-      await _clearPickerCache(paths);
+    final deps = VaultActionDialogs.maybeDependencies(context);
+    if (deps != null && (Platform.isAndroid || Platform.isIOS)) {
+      if (type == VaultItemType.document) {
+        await _importDocumentsWithSaf(context, deps);
+        return;
+      }
+      await _importFromNativeGallery(context, type, deps);
+      return;
+    }
+
+    await _fallbackPickAndImport(context, type);
+  }
+
+  Future<void> _importFromNativeGallery(
+    BuildContext context,
+    VaultItemType type,
+    dynamic deps,
+  ) async {
+    final selection = await VaultActionDialogs.pickFromNativeGallery(
+      context,
+      type,
+      nativeMediaService: deps.nativeMediaService,
+      onFallbackFilePicker: () => _fallbackPickAndImport(context, type),
+    );
+    if (selection == null || selection.entries.isEmpty) return;
+    final result = await viewModel.hideGalleryEntries(
+      selection.entries,
+      type,
+      deleteOriginals: selection.deleteOriginals,
+    );
+    if (result != null &&
+        (result.importedCount > 0 || result.skippedDuplicateCount > 0) &&
+        context.mounted) {
+      await VaultActionDialogs.showHideResultDialog(
+        context,
+        result,
+        requestedDelete: selection.deleteOriginals,
+      );
+    }
+  }
+
+  Future<void> _importDocumentsWithSaf(
+    BuildContext context,
+    dynamic deps,
+  ) async {
+    final entries = await AutoLockGuard.runWithoutAutoLock(
+      () => deps.nativeMediaService.pickDocumentsWithSaf(allowMultiple: true),
+    );
+    if (entries.isEmpty) return;
+    final result = await viewModel.hideSafDocuments(entries);
+    if (result != null &&
+        (result.importedCount > 0 || result.skippedDuplicateCount > 0) &&
+        context.mounted) {
+      await VaultActionDialogs.showHideResultDialog(
+        context,
+        result,
+        requestedDelete: true,
+      );
+    }
+  }
+
+  Future<void> _fallbackPickAndImport(
+    BuildContext context,
+    VaultItemType type,
+  ) async {
+    final paths = await _defaultPickFiles(type);
+    if (paths == null || paths.isEmpty) return;
+    var importedCount = 0;
+    try {
+      importedCount = await viewModel.importFiles(paths, type);
+    } finally {
+      if (context.mounted) {
+        await VaultActionDialogs.clearPickerCache(context, paths);
+      }
     }
     if (importedCount > 0 && context.mounted) {
       await _showImportReminderDialog(context, importedCount);
     }
   }
 
-  Future<void> _clearPickerCache(List<String> paths) async {
-    try {
-      for (final path in paths) {
-        if (path.contains('file_picker')) {
-          final tempFile = File(path);
-          if (await tempFile.exists()) {
-            await tempFile.delete();
-          }
-        }
-      }
-      await FilePicker.clearTemporaryFiles();
-    } catch (_) {
-      // Ignore cache cleanup errors to avoid blocking completed imports.
+  Future<void> _handleUnhide(BuildContext context) async {
+    final count = viewModel.selectedIds.length;
+    final choice = await VaultActionDialogs.askUnhideDestination(
+      context,
+      itemCount: count,
+    );
+    if (choice == null || !context.mounted) return;
+
+    String? customDir;
+    if (choice == UnhideDestinationChoice.customDirectory) {
+      customDir = onPickDirectory != null
+          ? await onPickDirectory!()
+          : (await AutoLockGuard.runWithoutAutoLock(
+              () => FilePicker.pickDirectory(),
+            ))
+              ?.toFilePath();
+      if (customDir == null || customDir.isEmpty) return;
+    }
+
+    final result = await viewModel.unhideSelected(customDir: customDir);
+    if (result != null && context.mounted && viewModel.errorMessage == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Đã bỏ ẩn ${result.restoredCount} mục về ${result.destinations.first}',
+          ),
+        ),
+      );
     }
   }
 
@@ -399,12 +515,12 @@ class FolderDetailScreen extends StatelessWidget {
     );
   }
 
-  VaultItemType _resolveImportType() {
+  Future<VaultItemType?> _resolveImportType(BuildContext context) async {
     return switch (viewModel.folder.type) {
       'image' || 'system_image' => VaultItemType.image,
       'video' || 'system_video' => VaultItemType.video,
       'document' || 'system_document' => VaultItemType.document,
-      _ => VaultItemType.document,
+      _ => VaultActionDialogs.askImportItemType(context),
     };
   }
 
@@ -499,6 +615,7 @@ class FolderDetailScreen extends StatelessWidget {
 
 class _ItemGridCard extends StatelessWidget {
   const _ItemGridCard({
+    super.key,
     required this.item,
     required this.thumbnailBytes,
     required this.isSelectionMode,
@@ -591,6 +708,16 @@ class _ItemGridCard extends StatelessWidget {
           fit: BoxFit.cover,
           cacheWidth: 320,
           gaplessPlayback: true,
+          errorBuilder: (_, _, _) => Container(
+            decoration: FolderDetailStyles.imagePlaceholderDecoration,
+            child: const Center(
+              child: Icon(
+                Icons.broken_image_outlined,
+                size: 32,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
         ),
       );
     }

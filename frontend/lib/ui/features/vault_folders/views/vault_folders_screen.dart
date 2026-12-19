@@ -7,6 +7,7 @@ import '../../../../data/services/auto_lock_guard.dart';
 import '../../../../domain/models/vault_folder.dart';
 import '../../../../domain/models/vault_item.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/vault_action_dialogs.dart';
 import '../view_models/vault_folders_view_model.dart';
 import 'vault_folders_styles.dart';
 
@@ -127,14 +128,28 @@ class VaultFoldersScreen extends StatelessWidget {
 
     return Column(
       children: [
-        if (viewModel.isBusy)
-          const LinearProgressIndicator(
+        if (viewModel.isBusy) ...[
+          LinearProgressIndicator(
+            value: viewModel.progress,
             color: AppColors.primary,
             backgroundColor: AppColors.surfaceVariant,
-            minHeight: 2,
+            minHeight: 3,
           ),
+          if (viewModel.progressText != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  viewModel.progressText!,
+                  style: VaultFoldersStyles.summarySubtitleStyle,
+                ),
+              ),
+            ),
+        ],
         if (viewModel.errorMessage != null)
           _buildErrorBanner(viewModel.errorMessage!),
+        if (viewModel.pendingSharedFiles.isNotEmpty) _buildSharedPendingBanner(context),
         if (viewModel.isUpdateDownloaded) _buildUpdateReadyBanner(),
         _buildSummaryCard(),
         Expanded(
@@ -200,6 +215,48 @@ class VaultFoldersScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Widget _buildSharedPendingBanner(BuildContext context) {
+    final count = viewModel.pendingSharedFiles.length;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: VaultFoldersStyles.summaryCardDecoration,
+      child: Row(
+        children: [
+          const Icon(Icons.share_rounded, color: AppColors.primary, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Có $count tệp được chia sẻ chờ ẩn vào két',
+              style: VaultFoldersStyles.summarySubtitleStyle,
+            ),
+          ),
+          FilledButton(
+            onPressed: viewModel.isBusy
+                ? null
+                : () => _handleImportSharedFiles(context),
+            child: const Text('Lưu ngay'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _handleImportSharedFiles(BuildContext context) async {
+    final targetFolder = viewModel.folders
+        .where((f) => f.type != 'system_note' && f.type != 'note')
+        .firstOrNull;
+    if (targetFolder == null) return;
+    final result = await viewModel.importPendingSharedFiles(targetFolder.id);
+    if (result != null && context.mounted) {
+      await VaultActionDialogs.showHideResultDialog(
+        context,
+        result,
+        requestedDelete: false,
+      );
+    }
   }
 
   Widget _buildUpdateReadyBanner() {
@@ -337,38 +394,92 @@ class VaultFoldersScreen extends StatelessWidget {
     final targetFolder = _findFolderForItemType(type);
     if (targetFolder == null) return;
 
-    final usedDefaultPicker = onPickFiles == null;
-    final paths = usedDefaultPicker
-        ? await _defaultPickFiles(type)
-        : await onPickFiles!(type);
-    if (paths == null || paths.isEmpty) return;
+    if (onPickFiles != null) {
+      final paths = await onPickFiles!(type);
+      if (paths == null || paths.isEmpty) return;
+      final importedCount = await viewModel.importFiles(
+        folderId: targetFolder.id,
+        paths: paths,
+        type: type,
+      );
+      if (importedCount > 0 && context.mounted) {
+        await _showImportReminderDialog(context, importedCount);
+      }
+      return;
+    }
 
-    final importedCount = await viewModel.importFiles(
-      folderId: targetFolder.id,
-      paths: paths,
-      type: type,
-    );
-    if (usedDefaultPicker) {
-      await _clearPickerCache(paths);
+    final deps = VaultActionDialogs.maybeDependencies(context);
+    if (deps != null && (Platform.isAndroid || Platform.isIOS)) {
+      if (type == VaultItemType.document) {
+        final entries = await AutoLockGuard.runWithoutAutoLock(
+          () => deps.nativeMediaService.pickDocumentsWithSaf(allowMultiple: true),
+        );
+        if (entries.isEmpty) return;
+        final result = await viewModel.hideSafDocuments(
+          folderId: targetFolder.id,
+          entries: entries,
+        );
+        if (result != null &&
+            (result.importedCount > 0 || result.skippedDuplicateCount > 0) &&
+            context.mounted) {
+          await VaultActionDialogs.showHideResultDialog(
+            context,
+            result,
+            requestedDelete: true,
+          );
+        }
+        return;
+      }
+
+      final selection = await VaultActionDialogs.pickFromNativeGallery(
+        context,
+        type,
+        nativeMediaService: deps.nativeMediaService,
+        onFallbackFilePicker: () => _fallbackPickAndImport(context, targetFolder.id, type),
+      );
+      if (selection == null || selection.entries.isEmpty) return;
+      final result = await viewModel.hideGalleryEntries(
+        folderId: targetFolder.id,
+        entries: selection.entries,
+        type: type,
+        deleteOriginals: selection.deleteOriginals,
+      );
+      if (result != null &&
+          (result.importedCount > 0 || result.skippedDuplicateCount > 0) &&
+          context.mounted) {
+        await VaultActionDialogs.showHideResultDialog(
+          context,
+          result,
+          requestedDelete: selection.deleteOriginals,
+        );
+      }
+      return;
+    }
+
+    await _fallbackPickAndImport(context, targetFolder.id, type);
+  }
+
+  Future<void> _fallbackPickAndImport(
+    BuildContext context,
+    String folderId,
+    VaultItemType type,
+  ) async {
+    final paths = await _defaultPickFiles(type);
+    if (paths == null || paths.isEmpty) return;
+    var importedCount = 0;
+    try {
+      importedCount = await viewModel.importFiles(
+        folderId: folderId,
+        paths: paths,
+        type: type,
+      );
+    } finally {
+      if (context.mounted) {
+        await VaultActionDialogs.clearPickerCache(context, paths);
+      }
     }
     if (importedCount > 0 && context.mounted) {
       await _showImportReminderDialog(context, importedCount);
-    }
-  }
-
-  Future<void> _clearPickerCache(List<String> paths) async {
-    try {
-      for (final path in paths) {
-        if (path.contains('file_picker')) {
-          final tempFile = File(path);
-          if (await tempFile.exists()) {
-            await tempFile.delete();
-          }
-        }
-      }
-      await FilePicker.clearTemporaryFiles();
-    } catch (_) {
-      // Ignore cache cleanup errors to avoid blocking completed imports.
     }
   }
 

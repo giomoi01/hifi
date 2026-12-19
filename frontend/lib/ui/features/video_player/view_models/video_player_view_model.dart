@@ -47,7 +47,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
     _setLoading(true);
     try {
       _unregisterCurrent();
-      final encryptedPath = await _storageService.getEncryptedFilePath(
+      final encryptedPath = await _storageService.findExistingEncryptedFilePath(
         item.encryptedFileName,
       );
       final uri = await _proxyService.registerVideo(
@@ -82,6 +82,27 @@ class VideoPlayerViewModel extends ChangeNotifier {
     } catch (e) {
       _errorMessage = 'Không thể xuất video: $e';
       return false;
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  /// Restores [item] to its original album/folder (or [customDir]) and removes it from the vault.
+  Future<UnhideBatchResult?> unhideItem({String? customDir}) async {
+    final masterKey = _requireMasterKey();
+    if (masterKey == null) return null;
+
+    _setLoading(true);
+    try {
+      _unregisterCurrent();
+      return await _mediaRepository.unhideItems(
+        items: [item],
+        masterKey: masterKey,
+        customDir: customDir,
+      );
+    } catch (e) {
+      _errorMessage = 'Không thể bỏ ẩn video: $e';
+      return null;
     } finally {
       _setLoading(false);
     }

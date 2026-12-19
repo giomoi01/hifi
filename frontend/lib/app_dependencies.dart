@@ -10,6 +10,7 @@ import 'data/services/crypto_service.dart';
 import 'data/services/database_service.dart';
 import 'data/services/icon_switcher_service.dart';
 import 'data/services/intruder_camera_service.dart';
+import 'data/services/native_media_service.dart';
 import 'data/services/storage_service.dart';
 import 'data/services/video_stream_proxy_service.dart';
 import 'data/services/video_thumbnail_service.dart';
@@ -22,6 +23,7 @@ class AppDependencies {
   final BackupService backupService;
   final VideoStreamProxyService videoStreamProxyService;
   final VideoThumbnailPort videoThumbnailService;
+  final NativeMediaPort nativeMediaService;
   final IntruderCameraPort intruderCamera;
   final IconSwitcherPort iconSwitcher;
   final AppUpdatePort appUpdateService;
@@ -43,6 +45,7 @@ class AppDependencies {
     required this.backupService,
     required this.videoStreamProxyService,
     required this.videoThumbnailService,
+    required this.nativeMediaService,
     required this.intruderCamera,
     required this.iconSwitcher,
     required this.appUpdateService,
@@ -63,6 +66,7 @@ class AppDependencies {
     BackupService? backupService,
     VideoStreamProxyService? videoStreamProxyService,
     VideoThumbnailPort? videoThumbnailService,
+    NativeMediaPort? nativeMediaService,
     IntruderCameraPort? intruderCamera,
     IconSwitcherPort? iconSwitcher,
     AppUpdatePort? appUpdateService,
@@ -83,6 +87,8 @@ class AppDependencies {
         VideoStreamProxyService(cryptoService: crypto);
     final thumbnail =
         videoThumbnailService ?? const MethodChannelVideoThumbnailService();
+    final nativeMedia =
+        nativeMediaService ?? const MethodChannelNativeMediaService();
     final secure = secureStorage ?? FlutterSecureStoragePort();
     final auth = authRepository ??
         AuthRepository(cryptoService: crypto, secureStorage: secure);
@@ -94,6 +100,7 @@ class AppDependencies {
       backupService: backup,
       videoStreamProxyService: proxy,
       videoThumbnailService: thumbnail,
+      nativeMediaService: nativeMedia,
       intruderCamera: intruderCamera ?? CameraIntruderPort(),
       iconSwitcher: iconSwitcher ?? const MethodChannelIconSwitcher(),
       appUpdateService: appUpdateService ?? MethodChannelAppUpdateService(),
@@ -107,6 +114,7 @@ class AppDependencies {
             cryptoService: crypto,
             storageService: storage,
             thumbnailService: thumbnail,
+            nativeMediaService: nativeMedia,
           ),
       noteRepository: noteRepository ??
           NoteRepository(databaseService: database),
@@ -119,10 +127,11 @@ class AppDependencies {
     );
   }
 
-  /// Locks the vault by clearing the master key, stopping proxy, and closing DB.
+  /// Locks the vault by clearing the master key, stopping proxy, closing DB, and cleaning temp cache.
   Future<void> lockVault() async {
     authRepository.lock();
     await videoStreamProxyService.stop();
     await databaseService.close();
+    await storageService.clearTransientVaultTempFiles();
   }
 }

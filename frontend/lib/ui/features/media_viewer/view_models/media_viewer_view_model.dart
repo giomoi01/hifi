@@ -100,6 +100,26 @@ class MediaViewerViewModel extends ChangeNotifier {
     }
   }
 
+  /// Restores [item] to its original album/folder (or [customDir]) and removes it from the vault.
+  Future<UnhideBatchResult?> unhideItem({String? customDir}) async {
+    final masterKey = _requireMasterKey();
+    if (masterKey == null) return null;
+
+    _setLoading(true);
+    try {
+      return await _mediaRepository.unhideItems(
+        items: [item],
+        masterKey: masterKey,
+        customDir: customDir,
+      );
+    } catch (e) {
+      _errorMessage = 'Không thể bỏ ẩn hình ảnh: $e';
+      return null;
+    } finally {
+      _setLoading(false);
+    }
+  }
+
   /// Permanently deletes [item] from the vault, returning `true` on success.
   Future<bool> deleteItem() async {
     _setLoading(true);

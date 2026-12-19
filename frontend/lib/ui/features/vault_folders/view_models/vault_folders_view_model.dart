@@ -8,6 +8,7 @@ import '../../../../data/repositories/folder_repository.dart';
 import '../../../../data/repositories/media_repository.dart';
 import '../../../../data/repositories/note_repository.dart';
 import '../../../../data/services/app_update_service.dart';
+import '../../../../data/services/native_media_service.dart';
 import '../../../../domain/models/vault_folder.dart';
 import '../../../../domain/models/vault_item.dart';
 import '../../../../domain/models/vault_note.dart';
@@ -27,6 +28,9 @@ class VaultFoldersViewModel extends ChangeNotifier {
   bool _isUpdateDownloaded = false;
   bool _hasCheckedUpdateThisSession = false;
   StreamSubscription<void>? _updateDownloadedSub;
+  double? _progress;
+  String? _progressText;
+  List<SafDocumentEntry> _pendingSharedFiles = const [];
   String? _errorMessage;
 
   VaultFoldersViewModel({
@@ -51,6 +55,16 @@ class VaultFoldersViewModel extends ChangeNotifier {
 
   /// Whether a mutation (create, delete, import, note) is running.
   bool get isBusy => _isBusy;
+
+  /// Determinate progress `[0..1]` for multi-file operations, or `null` if indeterminate.
+  double? get progress => _progress;
+
+  /// Human-readable progress status (e.g., `"Đang ẩn 2/10 (20%)"`).
+  String? get progressText => _progressText;
+
+  /// Files shared to the app from external Share Sheets awaiting import.
+  List<SafDocumentEntry> get pendingSharedFiles =>
+      List.unmodifiable(_pendingSharedFiles);
 
   /// Latest user-facing error message, or `null` if none.
   String? get errorMessage => _errorMessage;
@@ -172,9 +186,10 @@ class VaultFoldersViewModel extends ChangeNotifier {
     _setBusy(true);
     var imported = 0;
     try {
-      for (final path in paths) {
+      for (var i = 0; i < paths.length; i++) {
+        _updateProgress('Đang ẩn', i + 1, paths.length);
         await _mediaRepository.importFile(
-          sourcePath: path,
+          sourcePath: paths[i],
           folderId: folderId,
           type: type,
           masterKey: masterKey,
@@ -191,6 +206,92 @@ class VaultFoldersViewModel extends ChangeNotifier {
       _setBusy(false);
     }
     return imported;
+  }
+
+  /// Checks native Share intent queue after unlocking the main vault.
+  Future<void> loadPendingSharedFiles(NativeMediaPort nativeMedia) async {
+    if (_authRepository.isDecoyMode) return;
+    final incoming = await nativeMedia.consumePendingSharedFiles();
+    if (incoming.isEmpty) return;
+    _pendingSharedFiles = [..._pendingSharedFiles, ...incoming];
+    notifyListeners();
+  }
+
+  /// Imports queued shared files into [folderId] and clears the queue.
+  Future<HideBatchResult?> importPendingSharedFiles(String folderId) async {
+    if (_isBusy || _pendingSharedFiles.isEmpty) return null;
+    final entries = List<SafDocumentEntry>.from(_pendingSharedFiles);
+    _pendingSharedFiles = const [];
+    notifyListeners();
+    return hideSafDocuments(
+      folderId: folderId,
+      entries: entries,
+      deleteOriginals: false,
+    );
+  }
+
+  /// Hides [entries] from the native gallery into [folderId] and optionally deletes originals.
+  Future<HideBatchResult?> hideGalleryEntries({
+    required String folderId,
+    required List<GalleryMediaEntry> entries,
+    required VaultItemType type,
+    bool deleteOriginals = true,
+  }) async {
+    if (_isBusy || entries.isEmpty) return null;
+    final masterKey = _authRepository.activeMasterKey;
+    if (masterKey == null) {
+      _setError('Kho đang bị khóa.');
+      return null;
+    }
+    _setBusy(true);
+    try {
+      final result = await _mediaRepository.hideGalleryEntries(
+        entries: entries,
+        folderId: folderId,
+        type: type,
+        masterKey: masterKey,
+        deleteOriginals: deleteOriginals,
+        onProgress: (c, t) => _updateProgress('Đang ẩn', c, t),
+      );
+      _folders = await _folderRepository.getAllFolders();
+      return result;
+    } catch (e) {
+      _errorMessage = 'Lỗi khi ẩn tệp: $e';
+      return null;
+    } finally {
+      _setBusy(false);
+    }
+  }
+
+  /// Hides SAF [entries] into [folderId] and deletes originals if supported.
+  Future<HideBatchResult?> hideSafDocuments({
+    required String folderId,
+    required List<SafDocumentEntry> entries,
+    bool deleteOriginals = true,
+  }) async {
+    if (_isBusy || entries.isEmpty) return null;
+    final masterKey = _authRepository.activeMasterKey;
+    if (masterKey == null) {
+      _setError('Kho đang bị khóa.');
+      return null;
+    }
+    _setBusy(true);
+    try {
+      final result = await _mediaRepository.hideSafDocuments(
+        entries: entries,
+        folderId: folderId,
+        masterKey: masterKey,
+        deleteOriginals: deleteOriginals,
+        onProgress: (c, t) => _updateProgress('Đang ẩn', c, t),
+      );
+      _folders = await _folderRepository.getAllFolders();
+      return result;
+    } catch (e) {
+      _errorMessage = 'Lỗi khi ẩn tài liệu: $e';
+      return null;
+    } finally {
+      _setBusy(false);
+    }
   }
 
   /// Creates and saves a quick encrypted note inside [folderId].
@@ -228,9 +329,22 @@ class VaultFoldersViewModel extends ChangeNotifier {
     }
   }
 
+  void _updateProgress(String label, int current, int total) {
+    if (total <= 0) return;
+    _progress = (current / total).clamp(0.0, 1.0);
+    final pct = (_progress! * 100).round();
+    _progressText = '$label $current/$total ($pct%)';
+    notifyListeners();
+  }
+
   void _setBusy(bool value) {
     _isBusy = value;
-    if (value) _errorMessage = null;
+    if (value) {
+      _errorMessage = null;
+    } else {
+      _progress = null;
+      _progressText = null;
+    }
     notifyListeners();
   }
 

@@ -40,6 +40,14 @@ class StorageService {
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
+    final nomedia = File(p.join(dir.path, '.nomedia'));
+    if (!await nomedia.exists()) {
+      try {
+        await nomedia.writeAsString('', flush: true);
+      } on Object {
+        // Ignore .nomedia write errors on read-only or virtual test paths.
+      }
+    }
     return dir;
   }
 
@@ -71,6 +79,54 @@ class StorageService {
     return p.join(dbDir.path, resolvedName);
   }
 
+  /// Resolves [encryptedFileName] across primary and legacy fallback vault directories.
+  Future<String> findExistingEncryptedFilePath(
+    String encryptedFileName, {
+    VaultSessionMode mode = VaultSessionMode.main,
+  }) async {
+    final primaryPath = await getEncryptedFilePath(encryptedFileName, mode: mode);
+    if (await File(primaryPath).exists()) return primaryPath;
+    if (_overridePath != null && _overridePath!.isNotEmpty) return primaryPath;
+
+    final candidates = <String>[];
+    if (Platform.isAndroid) {
+      candidates.add(_joinVaultFile(androidDefaultVaultPath, encryptedFileName, mode));
+    }
+    try {
+      final appDocs = await getApplicationDocumentsDirectory();
+      candidates.add(
+        _joinVaultFile(p.join(appDocs.path, vaultFolderName), encryptedFileName, mode),
+      );
+    } on Object {
+      // Ignore path_provider lookup failures in constrained test environments.
+    }
+    try {
+      final appSupport = await getApplicationSupportDirectory();
+      candidates.add(
+        _joinVaultFile(p.join(appSupport.path, vaultFolderName), encryptedFileName, mode),
+      );
+    } on Object {
+      // Ignore path_provider lookup failures in constrained test environments.
+    }
+
+    for (final candidate in candidates) {
+      if (candidate != primaryPath && await File(candidate).exists()) {
+        return candidate;
+      }
+    }
+    return primaryPath;
+  }
+
+  String _joinVaultFile(
+    String basePath,
+    String encryptedFileName,
+    VaultSessionMode mode,
+  ) {
+    final dirPath =
+        mode == VaultSessionMode.decoy ? p.join(basePath, decoyFolderName) : basePath;
+    return p.join(dirPath, encryptedFileName);
+  }
+
   /// Writes [bytes] to [encryptedFileName] inside the [mode] vault directory.
   Future<File> writeEncryptedBytes(
     String encryptedFileName,
@@ -86,7 +142,7 @@ class StorageService {
     String encryptedFileName, {
     VaultSessionMode mode = VaultSessionMode.main,
   }) async {
-    final path = await getEncryptedFilePath(encryptedFileName, mode: mode);
+    final path = await findExistingEncryptedFilePath(encryptedFileName, mode: mode);
     return File(path).readAsBytes();
   }
 
@@ -95,7 +151,7 @@ class StorageService {
     String encryptedFileName, {
     VaultSessionMode mode = VaultSessionMode.main,
   }) async {
-    final path = await getEncryptedFilePath(encryptedFileName, mode: mode);
+    final path = await findExistingEncryptedFilePath(encryptedFileName, mode: mode);
     final file = File(path);
     if (await file.exists()) {
       await file.delete();
@@ -125,6 +181,38 @@ class StorageService {
       await FilePicker.clearTemporaryFiles();
     } on Object {
       // Ignore plugin errors on unsupported platforms or test environments.
+    }
+  }
+
+  /// Removes transient plaintext temp files left over from import, unhide, or backup flows.
+  Future<void> clearTransientVaultTempFiles() async {
+    try {
+      final dirs = <String>{Directory.systemTemp.path};
+      final tempPath = await _resolveAppTempPath();
+      if (tempPath != null && tempPath.isNotEmpty) {
+        dirs.add(tempPath);
+      }
+      for (final dirPath in dirs) {
+        final tempDir = Directory(dirPath);
+        if (!await tempDir.exists()) continue;
+        await for (final entity in tempDir.list()) {
+          if (entity is! File) continue;
+          final name = p.basename(entity.path);
+          if (name.startsWith('vault_import_') ||
+              name.startsWith('unhide_') ||
+              name.startsWith('hifi_exp_') ||
+              name.startsWith('hifi_res_')) {
+            try {
+              await entity.delete();
+            } on Object {
+              // Ignore individual temp cleanup failures.
+            }
+          }
+        }
+      }
+      await FilePicker.clearTemporaryFiles();
+    } on Object {
+      // Ignore cleanup errors on unsupported platforms or tests.
     }
   }
 
@@ -158,27 +246,14 @@ class StorageService {
     if (_resolvedVaultPath != null) {
       return _resolvedVaultPath!;
     }
-    if (Platform.isAndroid && await _isWritable(androidDefaultVaultPath)) {
-      _resolvedVaultPath = androidDefaultVaultPath;
-      return _resolvedVaultPath!;
-    }
-    final appDocs = await getApplicationDocumentsDirectory();
-    _resolvedVaultPath = p.join(appDocs.path, vaultFolderName);
-    return _resolvedVaultPath!;
-  }
-
-  Future<bool> _isWritable(String dirPath) async {
     try {
-      final dir = Directory(dirPath);
-      if (!await dir.exists()) {
-        await dir.create(recursive: true);
-      }
-      final probe = File(p.join(dir.path, '.hifi_probe'));
-      await probe.writeAsString('ok', flush: true);
-      await probe.delete();
-      return true;
+      final appSupport = await getApplicationSupportDirectory();
+      _resolvedVaultPath = p.join(appSupport.path, 'vault_data');
+      return _resolvedVaultPath!;
     } on Object {
-      return false;
+      final appDocs = await getApplicationDocumentsDirectory();
+      _resolvedVaultPath = p.join(appDocs.path, vaultFolderName);
+      return _resolvedVaultPath!;
     }
   }
 }

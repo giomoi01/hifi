@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,12 +8,16 @@ import '../../../../data/repositories/auth_repository.dart';
 import '../../../../data/repositories/folder_repository.dart';
 import '../../../../data/repositories/media_repository.dart';
 import '../../../../data/repositories/note_repository.dart';
+import '../../../../data/services/native_media_service.dart';
 import '../../../../domain/models/vault_folder.dart';
 import '../../../../domain/models/vault_item.dart';
 import '../../../../domain/models/vault_note.dart';
 
 /// ViewModel managing items or notes inside a single [VaultFolder].
 class FolderDetailViewModel extends ChangeNotifier {
+  static const int _maxCachedThumbnails = 80;
+  static const int _maxConcurrentThumbnails = 3;
+
   final FolderRepository _folderRepository;
   final MediaRepository _mediaRepository;
   final NoteRepository _noteRepository;
@@ -23,13 +28,16 @@ class FolderDetailViewModel extends ChangeNotifier {
   List<VaultNote> _notes = const [];
   List<VaultFolder> _moveTargets = const [];
   final Set<String> _selectedIds = <String>{};
-  final Map<String, Uint8List> _thumbnails = {};
+  final LinkedHashMap<String, Uint8List> _thumbnails =
+      LinkedHashMap<String, Uint8List>();
   final Set<String> _loadingThumbnails = {};
   final Set<String> _failedThumbnails = {};
   bool _isSelectionMode = false;
   bool _isLoading = false;
   bool _isBusy = false;
   bool _disposed = false;
+  double? _progress;
+  String? _progressText;
   String? _errorMessage;
 
   FolderDetailViewModel({
@@ -61,18 +69,30 @@ class FolderDetailViewModel extends ChangeNotifier {
   /// Whether folder content is currently loading.
   bool get isLoading => _isLoading;
 
-  /// Whether an import, delete, move, or export operation is running.
-  bool get isBusy => _isBusy;
-
   /// Latest user-facing error message, or `null` if none.
   String? get errorMessage => _errorMessage;
+
+  /// Determinate progress `[0..1]` for multi-file operations, or `null` if indeterminate.
+  double? get progress => _progress;
+
+  /// Human-readable progress status (e.g., `"Đang ẩn 2/10 (20%)"`).
+  String? get progressText => _progressText;
+
+  /// Whether an import, delete, move, or export operation is running.
+  bool get isBusy => _isBusy;
 
   /// Whether this folder stores secret text notes instead of encrypted files.
   bool get isNoteFolder =>
       _folder.type == 'note' || _folder.type == 'system_note';
 
   /// Returns cached decrypted thumbnail bytes for [itemId], or `null` if not loaded.
-  Uint8List? thumbnailFor(String itemId) => _thumbnails[itemId];
+  Uint8List? thumbnailFor(String itemId) {
+    final existing = _thumbnails.remove(itemId);
+    if (existing != null) {
+      _thumbnails[itemId] = existing;
+    }
+    return existing;
+  }
 
   /// Decrypts and caches thumbnail bytes in RAM for an image or video [item].
   Future<void> loadThumbnail(VaultItem item) async {
@@ -80,7 +100,8 @@ class FolderDetailViewModel extends ChangeNotifier {
         item.type == VaultItemType.document ||
         _thumbnails.containsKey(item.id) ||
         _loadingThumbnails.contains(item.id) ||
-        _failedThumbnails.contains(item.id)) {
+        _failedThumbnails.contains(item.id) ||
+        _loadingThumbnails.length >= _maxConcurrentThumbnails) {
       return;
     }
     final masterKey = _authRepository.activeMasterKey;
@@ -94,6 +115,9 @@ class FolderDetailViewModel extends ChangeNotifier {
       );
       if (!_disposed) {
         if (bytes != null) {
+          if (_thumbnails.length >= _maxCachedThumbnails) {
+            _thumbnails.remove(_thumbnails.keys.first);
+          }
           _thumbnails[item.id] = bytes;
         } else {
           _failedThumbnails.add(item.id);
@@ -172,9 +196,10 @@ class FolderDetailViewModel extends ChangeNotifier {
     _setBusy(true);
     var imported = 0;
     try {
-      for (final path in paths) {
+      for (var i = 0; i < paths.length; i++) {
+        _updateProgress('Đang ẩn', i + 1, paths.length);
         await _mediaRepository.importFile(
-          sourcePath: path,
+          sourcePath: paths[i],
           folderId: _folder.id,
           type: type,
           masterKey: masterKey,
@@ -189,6 +214,91 @@ class FolderDetailViewModel extends ChangeNotifier {
       _setBusy(false);
     }
     return imported;
+  }
+
+  /// Hides [entries] from the native gallery and optionally deletes originals.
+  Future<HideBatchResult?> hideGalleryEntries(
+    List<GalleryMediaEntry> entries,
+    VaultItemType type, {
+    bool deleteOriginals = true,
+  }) async {
+    if (_isBusy || entries.isEmpty || isNoteFolder) return null;
+    final masterKey = _requireMasterKey();
+    if (masterKey == null) return null;
+
+    _setBusy(true);
+    try {
+      final result = await _mediaRepository.hideGalleryEntries(
+        entries: entries,
+        folderId: _folder.id,
+        type: type,
+        masterKey: masterKey,
+        deleteOriginals: deleteOriginals,
+        onProgress: (c, t) => _updateProgress('Đang ẩn', c, t),
+      );
+      await _fetchFolderData();
+      return result;
+    } catch (e) {
+      _errorMessage = 'Lỗi khi ẩn tệp: $e';
+      return null;
+    } finally {
+      _setBusy(false);
+    }
+  }
+
+  /// Hides [entries] picked via SAF and deletes originals if supported.
+  Future<HideBatchResult?> hideSafDocuments(
+    List<SafDocumentEntry> entries, {
+    bool deleteOriginals = true,
+  }) async {
+    if (_isBusy || entries.isEmpty || isNoteFolder) return null;
+    final masterKey = _requireMasterKey();
+    if (masterKey == null) return null;
+
+    _setBusy(true);
+    try {
+      final result = await _mediaRepository.hideSafDocuments(
+        entries: entries,
+        folderId: _folder.id,
+        masterKey: masterKey,
+        deleteOriginals: deleteOriginals,
+        onProgress: (c, t) => _updateProgress('Đang ẩn', c, t),
+      );
+      await _fetchFolderData();
+      return result;
+    } catch (e) {
+      _errorMessage = 'Lỗi khi ẩn tài liệu: $e';
+      return null;
+    } finally {
+      _setBusy(false);
+    }
+  }
+
+  /// Restores selected items to their original location (or [customDir]) and removes them from vault.
+  Future<UnhideBatchResult?> unhideSelected({String? customDir}) async {
+    if (_isBusy || _selectedIds.isEmpty || isNoteFolder) return null;
+    final masterKey = _requireMasterKey();
+    if (masterKey == null) return null;
+
+    _setBusy(true);
+    try {
+      final selectedItems =
+          _items.where((item) => _selectedIds.contains(item.id)).toList();
+      final result = await _mediaRepository.unhideItems(
+        items: selectedItems,
+        masterKey: masterKey,
+        customDir: customDir,
+        onProgress: (c, t) => _updateProgress('Đang bỏ ẩn', c, t),
+      );
+      _clearSelectionState();
+      await _fetchFolderData();
+      return result;
+    } catch (e) {
+      _errorMessage = 'Không thể bỏ ẩn tệp: $e';
+      return null;
+    } finally {
+      _setBusy(false);
+    }
   }
 
   /// Permanently deletes all selected items or notes.
@@ -241,7 +351,9 @@ class FolderDetailViewModel extends ChangeNotifier {
     try {
       final selectedItems =
           _items.where((item) => _selectedIds.contains(item.id)).toList();
-      for (final item in selectedItems) {
+      for (var i = 0; i < selectedItems.length; i++) {
+        _updateProgress('Đang xuất', i + 1, selectedItems.length);
+        final item = selectedItems[i];
         final destPath = await _resolveUniqueDestPath(
           destinationDir,
           item.originalName,
@@ -267,6 +379,9 @@ class FolderDetailViewModel extends ChangeNotifier {
       _notes = await _noteRepository.getNotesByFolder(_folder.id);
       _items = const [];
     } else {
+      if (_folder.type == 'custom') {
+        await _mediaRepository.repairMisclassifiedImagesInFolder(_folder.id);
+      }
       _items = await _mediaRepository.getItemsByFolder(_folder.id);
       _notes = const [];
     }
@@ -313,15 +428,28 @@ class FolderDetailViewModel extends ChangeNotifier {
   }
 
   void _pruneStaleThumbnails() {
-    if (_thumbnails.isEmpty && _failedThumbnails.isEmpty) return;
+    _failedThumbnails.clear();
+    if (_thumbnails.isEmpty) return;
     final activeIds = _items.map((item) => item.id).toSet();
     _thumbnails.removeWhere((id, _) => !activeIds.contains(id));
-    _failedThumbnails.removeWhere((id) => !activeIds.contains(id));
+  }
+
+  void _updateProgress(String label, int current, int total) {
+    if (total <= 0) return;
+    _progress = (current / total).clamp(0.0, 1.0);
+    final pct = (_progress! * 100).round();
+    _progressText = '$label $current/$total ($pct%)';
+    _notifySafely();
   }
 
   void _setBusy(bool value) {
     _isBusy = value;
-    if (value) _errorMessage = null;
+    if (value) {
+      _errorMessage = null;
+    } else {
+      _progress = null;
+      _progressText = null;
+    }
     _notifySafely();
   }
 

@@ -76,6 +76,11 @@ class _InMemoryMediaRepository implements MediaRepository {
     String? originalName,
     String? mimeType,
     int? durationMs,
+    String? sourceUri,
+    String? sourceRelativePath,
+    String? sourceAlbum,
+    int? originalCreatedAt,
+    String? precomputedHash,
   }) =>
       _storeFile(
         id: 'item_${++_seq}',

@@ -1,23 +1,61 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/models/vault_item.dart';
+import '../services/auto_lock_guard.dart';
 import '../services/crypto_service.dart';
 import '../services/database_service.dart';
+import '../services/native_media_service.dart';
 import '../services/storage_service.dart';
 import '../services/video_thumbnail_service.dart';
+
+Uint8List? _encodeImageThumbnail(Uint8List plainBytes, int maxDimension) {
+  final decoded = img.decodeImage(plainBytes);
+  if (decoded == null) return null;
+  final oriented = img.bakeOrientation(decoded);
+  final resized =
+      (oriented.width > maxDimension || oriented.height > maxDimension)
+      ? img.copyResize(
+          oriented,
+          width: oriented.width >= oriented.height ? maxDimension : null,
+          height: oriented.height > oriented.width ? maxDimension : null,
+        )
+      : oriented;
+  return Uint8List.fromList(img.encodeJpg(resized, quality: 75));
+}
+
+/// Summary of hiding items and deleting their original copies.
+class HideBatchResult {
+  final int importedCount;
+  final int skippedDuplicateCount;
+  final OriginalDeleteStatus deleteStatus;
+
+  const HideBatchResult({
+    required this.importedCount,
+    this.skippedDuplicateCount = 0,
+    required this.deleteStatus,
+  });
+}
 
 /// Repository for importing, decrypting, moving, and deleting encrypted media.
 class MediaRepository {
   static final RegExp _safeIdPattern = RegExp(r'^[a-zA-Z0-9_-]{1,64}$');
+  static const int streamingThresholdBytes = 10 * 1024 * 1024; // 10MB
+  static const int _imageThumbMaxDim = 400;
+  static const int _maxImageThumbSourceBytes = 40 * 1024 * 1024;
 
   final DatabaseService _databaseService;
   final CryptoService _cryptoService;
   final StorageService _storageService;
   final VideoThumbnailPort? _thumbnailService;
+  final NativeMediaPort? _nativeMediaService;
   final Uuid _uuid;
 
   MediaRepository({
@@ -25,21 +63,95 @@ class MediaRepository {
     required this._cryptoService,
     required this._storageService,
     this._thumbnailService,
+    this._nativeMediaService,
     Uuid? uuid,
-  })  : _uuid = uuid ?? const Uuid();
+  }) : _uuid = uuid ?? const Uuid();
 
-  /// Returns the encrypted thumbnail file name for [itemId].
-  String thumbnailFileName(String itemId) => '$itemId.thumb.enc';
+  /// Decrypts an image or document [item] into memory.
+  Future<Uint8List> decryptItemBytes({
+    required VaultItem item,
+    required Uint8List masterKey,
+  }) async {
+    if (item.usesCtrStream) {
+      final encPath = await _storageService.findExistingEncryptedFilePath(
+        item.encryptedFileName,
+      );
+      final tempDir = await getTemporaryDirectory();
+      final tempPath = p.join(tempDir.path, 'unhide_mem_${_uuid.v4()}');
+      try {
+        await _cryptoService.decryptFile(encPath, tempPath, masterKey);
+        return await File(tempPath).readAsBytes();
+      } finally {
+        await _safeDeleteFile(tempPath);
+      }
+    }
+    final encrypted = await _storageService.readEncryptedBytes(
+      item.encryptedFileName,
+    );
+    return _cryptoService.decryptBytes(encrypted, masterKey);
+  }
 
-  /// Returns all encrypted media items belonging to [folderId].
-  Future<List<VaultItem>> getItemsByFolder(String folderId) async {
+  /// Decrypts thumbnail bytes for an image or video [item], or `null` if unavailable.
+  Future<Uint8List?> decryptThumbnailBytes({
+    required VaultItem item,
+    required Uint8List masterKey,
+  }) async {
+    if (item.type == VaultItemType.document) return null;
+    final thumbName = thumbnailFileName(item.id);
+    final thumbPath = await _storageService.findExistingEncryptedFilePath(
+      thumbName,
+    );
+    if (await File(thumbPath).exists()) {
+      final encrypted = await _storageService.readEncryptedBytes(thumbName);
+      return _cryptoService.decryptBytes(encrypted, masterKey);
+    }
+    if (item.type == VaultItemType.image &&
+        item.sizeBytes <= 20 * 1024 * 1024) {
+      return decryptItemBytes(item: item, masterKey: masterKey);
+    }
+    return null;
+  }
+
+  /// Deletes database records and encrypted vault files for [itemIds].
+  Future<void> deleteItems(List<String> itemIds) async {
+    if (itemIds.isEmpty) return;
+    final placeholders = List.filled(itemIds.length, '?').join(',');
     final rows = await _databaseService.database.query(
       'items',
-      where: 'folder_id = ?',
-      whereArgs: [folderId],
-      orderBy: 'created_at DESC',
+      columns: ['id', 'encrypted_file_name'],
+      where: 'id IN ($placeholders)',
+      whereArgs: itemIds,
     );
-    return rows.map(VaultItem.fromMap).toList();
+    await _databaseService.database.delete(
+      'items',
+      where: 'id IN ($placeholders)',
+      whereArgs: itemIds,
+    );
+    for (final row in rows) {
+      await _storageService.deleteEncryptedFile(
+        row['encrypted_file_name'] as String,
+      );
+      await _storageService.deleteEncryptedFile(
+        thumbnailFileName(row['id'] as String),
+      );
+    }
+  }
+
+  /// Decrypts [item] to [destPath] (e.g., when unhiding a file).
+  Future<void> exportItemToPath({
+    required VaultItem item,
+    required String destPath,
+    required Uint8List masterKey,
+  }) async {
+    if (item.usesCtrStream) {
+      final encPath = await _storageService.findExistingEncryptedFilePath(
+        item.encryptedFileName,
+      );
+      await _cryptoService.decryptFile(encPath, destPath, masterKey);
+      return;
+    }
+    final plainBytes = await decryptItemBytes(item: item, masterKey: masterKey);
+    await File(destPath).writeAsBytes(plainBytes, flush: true);
   }
 
   /// Returns a single [VaultItem] by [id], or `null` if not found.
@@ -54,6 +166,155 @@ class MediaRepository {
     return VaultItem.fromMap(rows.first);
   }
 
+  /// Returns all encrypted media items belonging to [folderId].
+  Future<List<VaultItem>> getItemsByFolder(String folderId) async {
+    final rows = await _databaseService.database.query(
+      'items',
+      where: 'folder_id = ?',
+      whereArgs: [folderId],
+      orderBy: 'created_at DESC',
+    );
+    return rows.map(VaultItem.fromMap).toList();
+  }
+
+  /// Returns `true` if a file with identical SHA-256 [hash] already exists in [folderId].
+  Future<bool> hasDuplicateHash(String hash, {String? folderId}) async {
+    final rows = await _databaseService.database.query(
+      'items',
+      columns: ['id'],
+      where: folderId != null
+          ? 'content_hash = ? AND folder_id = ?'
+          : 'content_hash = ?',
+      whereArgs: folderId != null ? [hash, folderId] : [hash],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  /// Hides [entries] from the native gallery, verifying encryption before deleting originals.
+  Future<HideBatchResult> hideGalleryEntries({
+    required List<GalleryMediaEntry> entries,
+    required String folderId,
+    required VaultItemType type,
+    required Uint8List masterKey,
+    bool deleteOriginals = true,
+    void Function(int current, int total)? onProgress,
+  }) async {
+    final native = _nativeMediaService;
+    if (native == null) {
+      throw StateError('NativeMediaPort is not configured.');
+    }
+    final urisToDelete = <String>[];
+    var imported = 0;
+    var skippedDuplicates = 0;
+
+    for (var i = 0; i < entries.length; i++) {
+      onProgress?.call(i + 1, entries.length);
+      final entry = entries[i];
+      final tempPath = await native.copyUriToTemp(
+        entry.uri,
+        fileName: entry.displayName,
+      );
+      try {
+        final hash = await _computeFileSha256(tempPath);
+        if (hash != null && await hasDuplicateHash(hash, folderId: folderId)) {
+          skippedDuplicates++;
+          continue;
+        }
+        await importFile(
+          sourcePath: tempPath,
+          folderId: folderId,
+          type: type,
+          masterKey: masterKey,
+          originalName: entry.displayName,
+          mimeType: entry.mimeType,
+          durationMs: entry.durationMs,
+          sourceUri: entry.uri,
+          sourceRelativePath: entry.relativePath,
+          sourceAlbum: entry.albumName,
+          originalCreatedAt: entry.dateTaken,
+          precomputedHash: hash,
+        );
+        imported++;
+        if (entry.uri.isNotEmpty) {
+          urisToDelete.add(entry.uri);
+        }
+      } finally {
+        await _safeDeleteFile(tempPath);
+      }
+    }
+
+    var deleteStatus = OriginalDeleteStatus.deleted;
+    if (deleteOriginals && urisToDelete.isNotEmpty) {
+      deleteStatus = await AutoLockGuard.runWithoutAutoLock(
+        () => native.deleteOriginalByUris(urisToDelete, isDocument: false),
+      );
+    }
+    return HideBatchResult(
+      importedCount: imported,
+      skippedDuplicateCount: skippedDuplicates,
+      deleteStatus: deleteStatus,
+    );
+  }
+
+  /// Hides [entries] picked via Android SAF, deleting originals if supported and requested.
+  Future<HideBatchResult> hideSafDocuments({
+    required List<SafDocumentEntry> entries,
+    required String folderId,
+    required Uint8List masterKey,
+    bool deleteOriginals = true,
+    void Function(int current, int total)? onProgress,
+  }) async {
+    final urisToDelete = <String>[];
+    var imported = 0;
+    var skippedDuplicates = 0;
+
+    for (var i = 0; i < entries.length; i++) {
+      onProgress?.call(i + 1, entries.length);
+      final entry = entries[i];
+      final inferredType = _inferItemType(entry.mimeType, entry.displayName);
+      try {
+        final hash = await _computeFileSha256(entry.tempPath);
+        if (hash != null && await hasDuplicateHash(hash, folderId: folderId)) {
+          skippedDuplicates++;
+          continue;
+        }
+        await importFile(
+          sourcePath: entry.tempPath,
+          folderId: folderId,
+          type: inferredType,
+          masterKey: masterKey,
+          originalName: entry.displayName,
+          mimeType: entry.mimeType,
+          sourceUri: entry.uri,
+          sourceRelativePath: entry.relativePath,
+          precomputedHash: hash,
+        );
+        imported++;
+        if (entry.canDelete && entry.uri.isNotEmpty) {
+          urisToDelete.add(entry.uri);
+        }
+      } finally {
+        await _safeDeleteFile(entry.tempPath);
+      }
+    }
+
+    var deleteStatus = OriginalDeleteStatus.deleted;
+    final native = _nativeMediaService;
+    if (deleteOriginals && native != null && urisToDelete.isNotEmpty) {
+      deleteStatus = await AutoLockGuard.runWithoutAutoLock(
+        () => native.deleteOriginalByUris(urisToDelete, isDocument: true),
+      );
+    } else if (deleteOriginals && urisToDelete.isEmpty && imported > 0) {
+      deleteStatus = OriginalDeleteStatus.userCancelled;
+    }
+    return HideBatchResult(
+      importedCount: imported,
+      skippedDuplicateCount: skippedDuplicates,
+      deleteStatus: deleteStatus,
+    );
+  }
+
   /// Encrypts [sourcePath] with [masterKey], writes to vault storage, and saves metadata.
   Future<VaultItem> importFile({
     required String sourcePath,
@@ -63,18 +324,68 @@ class MediaRepository {
     String? originalName,
     String? mimeType,
     int? durationMs,
-  }) =>
-      _importWithId(
-        id: _uuid.v4(),
-        sourcePath: sourcePath,
-        folderId: folderId,
-        type: type,
-        masterKey: masterKey,
-        createdAt: DateTime.now().millisecondsSinceEpoch,
-        originalName: originalName,
-        mimeType: mimeType,
-        durationMs: durationMs,
-      );
+    String? sourceUri,
+    String? sourceRelativePath,
+    String? sourceAlbum,
+    int? originalCreatedAt,
+    String? precomputedHash,
+  }) => _importWithId(
+    id: _uuid.v4(),
+    sourcePath: sourcePath,
+    folderId: folderId,
+    type: type,
+    masterKey: masterKey,
+    createdAt: DateTime.now().millisecondsSinceEpoch,
+    originalName: originalName,
+    mimeType: mimeType,
+    durationMs: durationMs,
+    sourceUri: sourceUri,
+    sourceRelativePath: sourceRelativePath,
+    sourceAlbum: sourceAlbum,
+    originalCreatedAt: originalCreatedAt,
+    precomputedHash: precomputedHash,
+  );
+
+  /// Moves [itemIds] to [targetFolderId].
+  Future<void> moveItems({
+    required List<String> itemIds,
+    required String targetFolderId,
+  }) async {
+    if (itemIds.isEmpty) return;
+    await _databaseService.database.transaction((txn) async {
+      for (final id in itemIds) {
+        await txn.update(
+          'items',
+          {'folder_id': targetFolderId},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+    });
+  }
+
+  /// Repairs legacy images in [folderId] that were misclassified as [VaultItemType.document].
+  ///
+  /// Both image and document use AES-256-GCM, so updating DB `type` is safe without re-encrypting.
+  Future<void> repairMisclassifiedImagesInFolder(String folderId) async {
+    final rows = await _databaseService.database.query(
+      'items',
+      where: 'folder_id = ? AND type = ?',
+      whereArgs: [folderId, VaultItemType.document.name],
+    );
+    for (final row in rows) {
+      final mime = (row['mime_type'] as String?) ?? '';
+      final name = (row['original_name'] as String?) ?? '';
+      if (_inferItemType(mime, name) == VaultItemType.image) {
+        await _databaseService.database.update(
+          'items',
+          {'type': VaultItemType.image.name},
+          where: 'id = ?',
+          whereArgs: [row['id']],
+        );
+      }
+    }
+  }
 
   /// Restores [sourcePath] into the vault preserving an explicit [itemId] and [createdAt].
   Future<VaultItem> restoreFileWithId({
@@ -104,6 +415,140 @@ class MediaRepository {
     );
   }
 
+  /// Returns the encrypted thumbnail file name for [itemId].
+  String thumbnailFileName(String itemId) => '$itemId.thumb.enc';
+
+  /// Restores [items] to their original album/folder (or [customDir] if provided) and deletes from vault.
+  Future<UnhideBatchResult> unhideItems({
+    required List<VaultItem> items,
+    required Uint8List masterKey,
+    String? customDir,
+    void Function(int current, int total)? onProgress,
+  }) async {
+    final destinations = <String>[];
+    var restored = 0;
+
+    for (var i = 0; i < items.length; i++) {
+      onProgress?.call(i + 1, items.length);
+      final item = items[i];
+      if (customDir != null) {
+        final destPath = await _resolveUniqueDestPath(
+          customDir,
+          item.originalName,
+        );
+        await exportItemToPath(
+          item: item,
+          destPath: destPath,
+          masterKey: masterKey,
+        );
+        final exported = File(destPath);
+        if (!await exported.exists() ||
+            await exported.length() != item.sizeBytes) {
+          throw FileSystemException(
+            'Restored file verification failed.',
+            destPath,
+          );
+        }
+        await deleteItems([item.id]);
+        destinations.add(destPath);
+        restored++;
+        continue;
+      }
+
+      final native = _nativeMediaService;
+      if (native == null) {
+        throw StateError(
+          'NativeMediaPort is not configured for gallery restore.',
+        );
+      }
+      final tempDir = await getTemporaryDirectory();
+      final safeName = item.originalName.replaceAll(
+        RegExp(r'[/\\:*?"<>|]'),
+        '_',
+      );
+      final tempPlainPath = p.join(
+        tempDir.path,
+        'unhide_${_uuid.v4()}_$safeName',
+      );
+      try {
+        await exportItemToPath(
+          item: item,
+          destPath: tempPlainPath,
+          masterKey: masterKey,
+        );
+        final dest = await AutoLockGuard.runWithoutAutoLock(
+          () => native.restoreMediaToGallery(
+            tempPlainPath: tempPlainPath,
+            displayName: item.originalName,
+            mimeType: item.mimeType,
+            type: item.type.name,
+            relativePath: item.sourceRelativePath,
+            albumTitle: item.sourceAlbum,
+            originalCreatedAt: item.originalCreatedAt,
+          ),
+        );
+        await deleteItems([item.id]);
+        destinations.add(dest);
+        restored++;
+      } finally {
+        await _safeDeleteFile(tempPlainPath);
+      }
+    }
+
+    return UnhideBatchResult(
+      restoredCount: restored,
+      destinations: destinations,
+    );
+  }
+
+  Future<String?> _computeFileSha256(String path) async {
+    try {
+      final digest = await Isolate.run(() async {
+        final sink = Sha256().newHashSink();
+        await for (final chunk in File(path).openRead()) {
+          sink.add(chunk);
+        }
+        sink.close();
+        return await sink.hash();
+      });
+      return digest.bytes
+          .map((b) => b.toRadixString(16).padLeft(2, '0'))
+          .join();
+    } on Object {
+      return null;
+    }
+  }
+
+  String _defaultMimeType(VaultItemType type) => switch (type) {
+    VaultItemType.image => 'image/jpeg',
+    VaultItemType.video => 'video/mp4',
+    VaultItemType.document => 'application/octet-stream',
+  };
+
+  Future<void> _encryptSourceToVault(
+    File sourceFile,
+    String encryptedFileName,
+    bool useCtrStream,
+    Uint8List masterKey,
+  ) async {
+    if (useCtrStream) {
+      final destPath = await _storageService.getEncryptedFilePath(
+        encryptedFileName,
+      );
+      await _cryptoService.encryptFile(sourceFile.path, destPath, masterKey);
+      return;
+    }
+    final plainBytes = await sourceFile.readAsBytes();
+    final encryptedBytes = await _cryptoService.encryptBytes(
+      plainBytes,
+      masterKey,
+    );
+    await _storageService.writeEncryptedBytes(
+      encryptedFileName,
+      encryptedBytes,
+    );
+  }
+
   Future<VaultItem> _importWithId({
     required String id,
     required String sourcePath,
@@ -114,6 +559,11 @@ class MediaRepository {
     String? originalName,
     String? mimeType,
     int? durationMs,
+    String? sourceUri,
+    String? sourceRelativePath,
+    String? sourceAlbum,
+    int? originalCreatedAt,
+    String? precomputedHash,
   }) async {
     final sourceFile = File(sourcePath);
     if (!await sourceFile.exists()) {
@@ -122,9 +572,20 @@ class MediaRepository {
 
     final encryptedFileName = '$id.enc';
     final sizeBytes = await sourceFile.length();
-    await _encryptSourceToVault(sourceFile, encryptedFileName, type, masterKey);
+    final contentHash = precomputedHash ?? await _computeFileSha256(sourcePath);
+    final useCtrStream =
+        type == VaultItemType.video || sizeBytes > streamingThresholdBytes;
+    await _encryptSourceToVault(
+      sourceFile,
+      encryptedFileName,
+      useCtrStream,
+      masterKey,
+    );
+    await _verifyEncryptedFile(encryptedFileName, useCtrStream, sizeBytes);
     if (type == VaultItemType.video) {
       await _saveEncryptedVideoThumbnail(id, sourcePath, masterKey);
+    } else if (type == VaultItemType.image) {
+      await _saveEncryptedImageThumbnail(id, sourceFile, sizeBytes, masterKey);
     }
 
     final item = VaultItem(
@@ -137,110 +598,94 @@ class MediaRepository {
       mimeType: mimeType ?? _defaultMimeType(type),
       durationMs: durationMs,
       createdAt: createdAt,
+      sourceUri: sourceUri,
+      sourceRelativePath: sourceRelativePath,
+      sourceAlbum: sourceAlbum,
+      originalCreatedAt: originalCreatedAt,
+      cipherMode: useCtrStream ? 'ctr' : 'gcm',
+      contentHash: contentHash,
     );
     await _databaseService.database.insert('items', item.toMap());
     return item;
   }
 
-  /// Decrypts [item] to [destPath] (e.g., when unhiding a file).
-  Future<void> exportItemToPath({
-    required VaultItem item,
-    required String destPath,
-    required Uint8List masterKey,
-  }) async {
-    if (item.type == VaultItemType.video) {
-      final encPath =
-          await _storageService.getEncryptedFilePath(item.encryptedFileName);
-      await _cryptoService.decryptFile(encPath, destPath, masterKey);
-      return;
+  VaultItemType _inferItemType(String mimeType, String fileName) {
+    final mime = mimeType.toLowerCase();
+    final ext = p.extension(fileName).toLowerCase();
+    if (mime.startsWith('image/') ||
+        const {
+          '.jpg',
+          '.jpeg',
+          '.png',
+          '.webp',
+          '.gif',
+          '.heic',
+          '.heif',
+          '.bmp',
+        }.contains(ext)) {
+      return VaultItemType.image;
     }
-    final plainBytes = await decryptItemBytes(item: item, masterKey: masterKey);
-    await File(destPath).writeAsBytes(plainBytes, flush: true);
-  }
-
-  /// Decrypts an image or document [item] into memory.
-  Future<Uint8List> decryptItemBytes({
-    required VaultItem item,
-    required Uint8List masterKey,
-  }) async {
-    final encrypted =
-        await _storageService.readEncryptedBytes(item.encryptedFileName);
-    return _cryptoService.decryptBytes(encrypted, masterKey);
-  }
-
-  /// Decrypts thumbnail bytes for an image or video [item], or `null` if unavailable.
-  Future<Uint8List?> decryptThumbnailBytes({
-    required VaultItem item,
-    required Uint8List masterKey,
-  }) async {
-    if (item.type == VaultItemType.image) {
-      return decryptItemBytes(item: item, masterKey: masterKey);
+    if (mime.startsWith('video/') ||
+        const {
+          '.mp4',
+          '.mov',
+          '.mkv',
+          '.avi',
+          '.webm',
+          '.3gp',
+          '.m4v',
+        }.contains(ext)) {
+      return VaultItemType.video;
     }
-    if (item.type != VaultItemType.video) return null;
-    final thumbName = thumbnailFileName(item.id);
-    final thumbPath = await _storageService.getEncryptedFilePath(thumbName);
-    if (!await File(thumbPath).exists()) return null;
-    final encrypted = await _storageService.readEncryptedBytes(thumbName);
-    return _cryptoService.decryptBytes(encrypted, masterKey);
+    return VaultItemType.document;
   }
 
-  /// Moves [itemIds] to [targetFolderId].
-  Future<void> moveItems({
-    required List<String> itemIds,
-    required String targetFolderId,
-  }) async {
-    if (itemIds.isEmpty) return;
-    await _databaseService.database.transaction((txn) async {
-      for (final id in itemIds) {
-        await txn.update(
-          'items',
-          {'folder_id': targetFolderId},
-          where: 'id = ?',
-          whereArgs: [id],
-        );
+  Future<String> _resolveUniqueDestPath(String dir, String fileName) async {
+    var candidate = p.join(dir, fileName);
+    if (!await File(candidate).exists()) return candidate;
+    final baseName = p.basenameWithoutExtension(fileName);
+    final ext = p.extension(fileName);
+    var counter = 1;
+    while (await File(candidate).exists()) {
+      candidate = p.join(dir, '$baseName ($counter)$ext');
+      counter++;
+    }
+    return candidate;
+  }
+
+  Future<void> _safeDeleteFile(String path) async {
+    try {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
       }
-    });
+    } catch (_) {}
   }
 
-  /// Deletes database records and encrypted vault files for [itemIds].
-  Future<void> deleteItems(List<String> itemIds) async {
-    if (itemIds.isEmpty) return;
-    final placeholders = List.filled(itemIds.length, '?').join(',');
-    final rows = await _databaseService.database.query(
-      'items',
-      columns: ['id', 'encrypted_file_name'],
-      where: 'id IN ($placeholders)',
-      whereArgs: itemIds,
-    );
-    await _databaseService.database.delete(
-      'items',
-      where: 'id IN ($placeholders)',
-      whereArgs: itemIds,
-    );
-    for (final row in rows) {
-      await _storageService
-          .deleteEncryptedFile(row['encrypted_file_name'] as String);
-      await _storageService
-          .deleteEncryptedFile(thumbnailFileName(row['id'] as String));
-    }
-  }
-
-  Future<void> _encryptSourceToVault(
+  Future<void> _saveEncryptedImageThumbnail(
+    String itemId,
     File sourceFile,
-    String encryptedFileName,
-    VaultItemType type,
+    int sizeBytes,
     Uint8List masterKey,
   ) async {
-    if (type == VaultItemType.video) {
-      final destPath =
-          await _storageService.getEncryptedFilePath(encryptedFileName);
-      await _cryptoService.encryptFile(sourceFile.path, destPath, masterKey);
-      return;
+    if (sizeBytes > _maxImageThumbSourceBytes) return;
+    try {
+      final plainBytes = await sourceFile.readAsBytes();
+      final thumbBytes = await Isolate.run(
+        () => _encodeImageThumbnail(plainBytes, _imageThumbMaxDim),
+      );
+      if (thumbBytes == null || thumbBytes.isEmpty) return;
+      final encryptedThumb = await _cryptoService.encryptBytes(
+        thumbBytes,
+        masterKey,
+      );
+      await _storageService.writeEncryptedBytes(
+        thumbnailFileName(itemId),
+        encryptedThumb,
+      );
+    } on Object {
+      // Best-effort thumbnail generation; fallback decodes full image if needed.
     }
-    final plainBytes = await sourceFile.readAsBytes();
-    final encryptedBytes =
-        await _cryptoService.encryptBytes(plainBytes, masterKey);
-    await _storageService.writeEncryptedBytes(encryptedFileName, encryptedBytes);
   }
 
   Future<void> _saveEncryptedVideoThumbnail(
@@ -253,8 +698,10 @@ class MediaRepository {
     try {
       final thumbBytes = await service.extractThumbnail(sourcePath);
       if (thumbBytes == null || thumbBytes.isEmpty) return;
-      final encryptedThumb =
-          await _cryptoService.encryptBytes(thumbBytes, masterKey);
+      final encryptedThumb = await _cryptoService.encryptBytes(
+        thumbBytes,
+        masterKey,
+      );
       await _storageService.writeEncryptedBytes(
         thumbnailFileName(itemId),
         encryptedThumb,
@@ -264,9 +711,39 @@ class MediaRepository {
     }
   }
 
-  String _defaultMimeType(VaultItemType type) => switch (type) {
-        VaultItemType.image => 'image/jpeg',
-        VaultItemType.video => 'video/mp4',
-        VaultItemType.document => 'application/octet-stream',
-      };
+  Future<void> _verifyEncryptedFile(
+    String encryptedFileName,
+    bool useCtrStream,
+    int plainSizeBytes,
+  ) async {
+    final path = await _storageService.getEncryptedFilePath(encryptedFileName);
+    final encFile = File(path);
+    if (!await encFile.exists()) {
+      throw FileSystemException('Encrypted output file missing.', path);
+    }
+    final expectedSize = useCtrStream
+        ? plainSizeBytes + CryptoService.ctrIvLength
+        : plainSizeBytes +
+              CryptoService.gcmNonceLength +
+              CryptoService.gcmMacLength;
+    final actualSize = await encFile.length();
+    if (actualSize != expectedSize) {
+      await encFile.delete();
+      throw FileSystemException(
+        'Encrypted output size mismatch ($actualSize != $expectedSize).',
+        path,
+      );
+    }
+  }
+}
+
+/// Summary of unhiding (restoring) items out of the vault.
+class UnhideBatchResult {
+  final int restoredCount;
+  final List<String> destinations;
+
+  const UnhideBatchResult({
+    required this.restoredCount,
+    required this.destinations,
+  });
 }

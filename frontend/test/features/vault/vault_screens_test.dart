@@ -135,6 +135,11 @@ class _StubMediaRepository implements MediaRepository {
     String? originalName,
     String? mimeType,
     int? durationMs,
+    String? sourceUri,
+    String? sourceRelativePath,
+    String? sourceAlbum,
+    int? originalCreatedAt,
+    String? precomputedHash,
   }) async {
     importedPaths.add(sourcePath);
     importedFolderIds.add(folderId);
@@ -412,13 +417,15 @@ void _folderDetailScreenTests() {
 
     expect(find.text('anh_bi_mat.jpg'), findsOneWidget);
     expect(find.byType(FloatingActionButton), findsOneWidget);
-    expect(find.text('Xuất ra máy'), findsNothing);
+    expect(find.text('Bỏ ẩn'), findsNothing);
+    expect(find.text('Xuất'), findsNothing);
 
     await tester.tap(find.text('Chọn'));
     await tester.pumpAndSettle();
 
     expect(find.byType(FloatingActionButton), findsNothing);
-    expect(find.text('Xuất ra máy'), findsOneWidget);
+    expect(find.text('Bỏ ẩn'), findsOneWidget);
+    expect(find.text('Xuất'), findsOneWidget);
     expect(find.text('Di chuyển'), findsOneWidget);
     expect(find.text('Xóa'), findsOneWidget);
   });
