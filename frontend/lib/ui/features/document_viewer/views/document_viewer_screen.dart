@@ -10,8 +10,8 @@ import 'document_viewer_styles.dart';
 /// Callback signature for picking an export destination directory.
 typedef DocumentExportDirectoryPicker = Future<String?> Function();
 
-/// Crisp Light Mode viewer screen for encrypted documents and text previews.
-class DocumentViewerScreen extends StatelessWidget {
+/// Crisp Light Mode viewer screen for encrypted TXT, PDF, DOCX, and XLSX documents.
+class DocumentViewerScreen extends StatefulWidget {
   const DocumentViewerScreen({
     required this.viewModel,
     required this.onDeleted,
@@ -24,20 +24,40 @@ class DocumentViewerScreen extends StatelessWidget {
   final DocumentExportDirectoryPicker? onPickDirectory;
 
   @override
+  State<DocumentViewerScreen> createState() => _DocumentViewerScreenState();
+}
+
+class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
+  final TransformationController _pdfTransformController =
+      TransformationController();
+  final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _editController = TextEditingController();
+
+  DocumentViewerViewModel get viewModel => widget.viewModel;
+
+  @override
+  void dispose() {
+    _pdfTransformController.dispose();
+    _searchController.dispose();
+    _editController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: viewModel,
       builder: (context, _) {
         return Scaffold(
           backgroundColor: AppColors.surface,
-          appBar: _buildAppBar(),
+          appBar: _buildAppBar(context),
           body: SafeArea(child: _buildBody(context)),
         );
       },
     );
   }
 
-  PreferredSizeWidget _buildAppBar() {
+  PreferredSizeWidget _buildAppBar(BuildContext context) {
     return AppBar(
       backgroundColor: AppColors.surface,
       surfaceTintColor: Colors.transparent,
@@ -48,12 +68,47 @@ class DocumentViewerScreen extends StatelessWidget {
         style: DocumentViewerStyles.appBarTitleStyle,
         overflow: TextOverflow.ellipsis,
       ),
+      actions: _buildTextEditActions(context),
     );
+  }
+
+  List<Widget> _buildTextEditActions(BuildContext context) {
+    if (!viewModel.isEditableText) return const [];
+    if (viewModel.isEditingText) {
+      return [
+        IconButton(
+          onPressed: viewModel.isSavingText
+              ? null
+              : () => viewModel.setEditingText(false),
+          tooltip: 'Hủy sửa',
+          icon: const Icon(Icons.close),
+        ),
+        IconButton(
+          onPressed:
+              viewModel.isSavingText ? null : () => _handleSaveText(context),
+          tooltip: 'Lưu thay đổi',
+          icon: const Icon(Icons.check, color: AppColors.primary),
+        ),
+      ];
+    }
+    return [
+      IconButton(
+        onPressed: viewModel.isLoading ? null : _startEditingText,
+        tooltip: 'Chỉnh sửa văn bản',
+        icon: const Icon(Icons.edit_outlined),
+      ),
+    ];
   }
 
   Widget _buildBody(BuildContext context) {
     return Column(
       children: [
+        if (viewModel.isSavingText)
+          const LinearProgressIndicator(
+            color: AppColors.primary,
+            backgroundColor: AppColors.surfaceVariant,
+            minHeight: 2,
+          ),
         if (viewModel.errorMessage != null)
           _buildErrorBanner(viewModel.errorMessage!),
         Expanded(child: _buildContent()),
@@ -165,20 +220,99 @@ class DocumentViewerScreen extends StatelessWidget {
         ),
       );
     }
+    return _buildTextPreviewCard(text);
+  }
+
+  Widget _buildTextPreviewCard(String text) {
+    if (viewModel.isEditingText) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: DocumentViewerStyles.cardDecoration,
+        child: TextField(
+          controller: _editController,
+          maxLines: null,
+          minLines: 10,
+          style: DocumentViewerStyles.previewTextStyle,
+          decoration: const InputDecoration(
+            border: InputBorder.none,
+            hintText: 'Nhập nội dung văn bản...',
+          ),
+        ),
+      );
+    }
 
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: DocumentViewerStyles.cardDecoration,
-      child: SelectableText(
-        text,
-        style: DocumentViewerStyles.previewTextStyle,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _searchController,
+            onChanged: viewModel.setSearchQuery,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Tìm kiếm trong văn bản...',
+              prefixIcon: const Icon(Icons.search, size: 18),
+              suffixIcon: viewModel.searchQuery.isNotEmpty
+                  ? IconButton(
+                      onPressed: () {
+                        _searchController.clear();
+                        viewModel.setSearchQuery('');
+                      },
+                      icon: const Icon(Icons.clear, size: 18),
+                    )
+                  : null,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          SelectableText.rich(
+            _buildHighlightedSpan(text, viewModel.searchQuery),
+            style: DocumentViewerStyles.previewTextStyle,
+          ),
+        ],
       ),
     );
+  }
+
+  TextSpan _buildHighlightedSpan(String text, String query) {
+    if (query.isEmpty) return TextSpan(text: text);
+    final pattern = RegExp(RegExp.escape(query), caseSensitive: false);
+    final spans = <TextSpan>[];
+    var start = 0;
+    for (final match in pattern.allMatches(text)) {
+      if (match.start > start) {
+        spans.add(TextSpan(text: text.substring(start, match.start)));
+      }
+      spans.add(
+        TextSpan(
+          text: text.substring(match.start, match.end),
+          style: const TextStyle(
+            backgroundColor: Color(0xFFFEF08A),
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
+      start = match.end;
+    }
+    if (start < text.length) {
+      spans.add(TextSpan(text: text.substring(start)));
+    }
+    return TextSpan(children: spans);
+  }
+
+  void _goToPdfPage(int pageIndex) {
+    _pdfTransformController.value = Matrix4.identity();
+    viewModel.loadPdfPage(pageIndex);
   }
 
   Widget _buildPdfPreviewCard() {
     final current = viewModel.pdfCurrentPage + 1;
     final total = viewModel.pdfPageCount;
+    final busy = viewModel.isPdfPageLoading;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: DocumentViewerStyles.cardDecoration,
@@ -188,8 +322,8 @@ class DocumentViewerScreen extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               IconButton(
-                onPressed: viewModel.pdfCurrentPage > 0
-                    ? () => viewModel.loadPdfPage(viewModel.pdfCurrentPage - 1)
+                onPressed: !busy && viewModel.pdfCurrentPage > 0
+                    ? () => _goToPdfPage(viewModel.pdfCurrentPage - 1)
                     : null,
                 icon: const Icon(Icons.chevron_left),
               ),
@@ -198,18 +332,29 @@ class DocumentViewerScreen extends StatelessWidget {
                 style: DocumentViewerStyles.metaTextStyle,
               ),
               IconButton(
-                onPressed: viewModel.pdfCurrentPage + 1 < total
-                    ? () => viewModel.loadPdfPage(viewModel.pdfCurrentPage + 1)
+                onPressed: !busy && viewModel.pdfCurrentPage + 1 < total
+                    ? () => _goToPdfPage(viewModel.pdfCurrentPage + 1)
                     : null,
                 icon: const Icon(Icons.chevron_right),
               ),
             ],
           ),
+          if (busy)
+            const LinearProgressIndicator(
+              color: AppColors.primary,
+              backgroundColor: AppColors.surfaceVariant,
+              minHeight: 2,
+            ),
           const SizedBox(height: 8),
           InteractiveViewer(
+            transformationController: _pdfTransformController,
             minScale: 0.8,
             maxScale: 4.0,
-            child: Image.memory(viewModel.pdfPageBytes!, fit: BoxFit.contain),
+            child: Image.memory(
+              viewModel.pdfPageBytes!,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+            ),
           ),
         ],
       ),
@@ -222,7 +367,10 @@ class DocumentViewerScreen extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       decoration: DocumentViewerStyles.cardDecoration,
       child: paragraphs.isEmpty
-          ? const Text('Tài liệu Word trống.', style: DocumentViewerStyles.metaTextStyle)
+          ? const Text(
+              'Tài liệu Word trống.',
+              style: DocumentViewerStyles.metaTextStyle,
+            )
           : SelectableText(
               paragraphs.join('\n\n'),
               style: DocumentViewerStyles.previewTextStyle,
@@ -233,67 +381,109 @@ class DocumentViewerScreen extends StatelessWidget {
   Widget _buildXlsxPreviewCard() {
     final sheets = viewModel.xlsxContent!.sheets;
     final active = sheets[viewModel.selectedSheetIndex];
+    final maxCols = active.rows.fold<int>(
+      0,
+      (m, r) => r.length > m ? r.length : m,
+    );
+    const colWidth = 128.0;
+    final tableWidth = (maxCols * colWidth).clamp(280.0, 8000.0);
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: DocumentViewerStyles.cardDecoration,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (sheets.length > 1)
+          if (sheets.length > 1) _buildSheetTabs(sheets),
+          if (active.rows.isEmpty)
+            const Text(
+              'Trang tính trống.',
+              style: DocumentViewerStyles.metaTextStyle,
+            )
+          else
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (var i = 0; i < sheets.length; i++)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8, bottom: 10),
-                      child: ChoiceChip(
-                        label: Text(sheets[i].name),
-                        selected: i == viewModel.selectedSheetIndex,
-                        onSelected: (_) => viewModel.selectXlsxSheet(i),
+              child: SizedBox(
+                width: tableWidth,
+                child: Column(
+                  children: [
+                    _buildXlsxRow(
+                      active.rows.first,
+                      maxCols,
+                      colWidth,
+                      isHeader: true,
+                    ),
+                    const Divider(height: 1),
+                    SizedBox(
+                      height: ((active.rows.length - 1) * 38.0).clamp(60.0, 420.0),
+                      child: ListView.builder(
+                        itemCount: active.rows.length - 1,
+                        itemExtent: 38,
+                        itemBuilder: (_, idx) => _buildXlsxRow(
+                          active.rows[idx + 1],
+                          maxCols,
+                          colWidth,
+                        ),
                       ),
                     ),
-                ],
+                  ],
+                ),
               ),
             ),
-          if (active.rows.isEmpty)
-            const Text('Trang tính trống.', style: DocumentViewerStyles.metaTextStyle)
-          else
-            Builder(
-              builder: (_) {
-                final maxCols = active.rows.fold<int>(
-                  0,
-                  (m, r) => r.length > m ? r.length : m,
-                );
-                final headers = active.rows.first;
-                return SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: DataTable(
-                    headingRowHeight: 38,
-                    dataRowMinHeight: 34,
-                    dataRowMaxHeight: 52,
-                    columns: List.generate(
-                      maxCols,
-                      (colIdx) => DataColumn(
-                        label: Text(
-                          colIdx < headers.length ? headers[colIdx] : '',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                    rows: active.rows.skip(1).map((row) {
-                      return DataRow(
-                        cells: List.generate(
-                          maxCols,
-                          (c) => DataCell(Text(c < row.length ? row[c] : '')),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                );
-              },
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSheetTabs(List<dynamic> sheets) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (var i = 0; i < sheets.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(right: 8, bottom: 10),
+              child: ChoiceChip(
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                label: Text(sheets[i].name as String),
+                selected: i == viewModel.selectedSheetIndex,
+                onSelected: (_) => viewModel.selectXlsxSheet(i),
+              ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildXlsxRow(
+    List<String> row,
+    int maxCols,
+    double colWidth, {
+    bool isHeader = false,
+  }) {
+    return Container(
+      height: 38,
+      color: isHeader ? AppColors.surfaceVariant : null,
+      child: Row(
+        children: List.generate(
+          maxCols,
+          (c) => Container(
+            width: colWidth,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            alignment: Alignment.centerLeft,
+            decoration: const BoxDecoration(
+              border: Border(right: BorderSide(color: AppColors.border)),
+            ),
+            child: Text(
+              c < row.length ? row[c] : '',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: isHeader
+                  ? const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)
+                  : const TextStyle(fontSize: 13),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -306,8 +496,9 @@ class DocumentViewerScreen extends StatelessWidget {
         children: [
           Expanded(
             child: OutlinedButton.icon(
-              onPressed:
-                  viewModel.isLoading ? null : () => _handleUnhide(context),
+              onPressed: (viewModel.isLoading || viewModel.isSavingText)
+                  ? null
+                  : () => _handleUnhide(context),
               style: DocumentViewerStyles.exportButtonStyle,
               icon: const Icon(Icons.lock_open_outlined, size: 18),
               label: const Text('Bỏ ẩn'),
@@ -316,8 +507,9 @@ class DocumentViewerScreen extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: OutlinedButton.icon(
-              onPressed:
-                  viewModel.isLoading ? null : () => _handleExport(context),
+              onPressed: (viewModel.isLoading || viewModel.isSavingText)
+                  ? null
+                  : () => _handleExport(context),
               style: DocumentViewerStyles.exportButtonStyle,
               icon: const Icon(Icons.file_download_outlined, size: 18),
               label: const Text('Xuất'),
@@ -326,8 +518,9 @@ class DocumentViewerScreen extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: FilledButton.icon(
-              onPressed:
-                  viewModel.isLoading ? null : () => _confirmDelete(context),
+              onPressed: (viewModel.isLoading || viewModel.isSavingText)
+                  ? null
+                  : () => _confirmDelete(context),
               style: DocumentViewerStyles.deleteButtonStyle,
               icon: const Icon(Icons.delete_outline, size: 18),
               label: const Text('Xóa'),
@@ -336,6 +529,20 @@ class DocumentViewerScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  void _startEditingText() {
+    _editController.text = viewModel.textPreview ?? '';
+    viewModel.setEditingText(true);
+  }
+
+  Future<void> _handleSaveText(BuildContext context) async {
+    final saved = await viewModel.saveTextContent(_editController.text);
+    if (saved && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Đã lưu thay đổi vào két')),
+      );
+    }
   }
 
   Future<void> _handleUnhide(BuildContext context) async {
@@ -348,8 +555,8 @@ class DocumentViewerScreen extends StatelessWidget {
 
     String? customDir;
     if (choice == UnhideDestinationChoice.customDirectory) {
-      customDir = onPickDirectory != null
-          ? await onPickDirectory!()
+      customDir = widget.onPickDirectory != null
+          ? await widget.onPickDirectory!()
           : (await AutoLockGuard.runWithoutAutoLock(
               () => FilePicker.pickDirectory(),
             ))
@@ -364,16 +571,17 @@ class DocumentViewerScreen extends StatelessWidget {
           content: Text('Đã bỏ ẩn về ${result.destinations.first}'),
         ),
       );
-      onDeleted();
+      widget.onDeleted();
     }
   }
 
   Future<void> _handleExport(BuildContext context) async {
-    final dir = onPickDirectory != null
-        ? await onPickDirectory!()
+    final dir = widget.onPickDirectory != null
+        ? await widget.onPickDirectory!()
         : (await AutoLockGuard.runWithoutAutoLock(
             () => FilePicker.pickDirectory(),
-          ))?.toFilePath();
+          ))
+            ?.toFilePath();
     if (dir == null || dir.isEmpty) return;
 
     await viewModel.exportTo(dir);
@@ -410,7 +618,7 @@ class DocumentViewerScreen extends StatelessWidget {
 
     await viewModel.deleteItem();
     if (context.mounted && viewModel.errorMessage == null) {
-      onDeleted();
+      widget.onDeleted();
     }
   }
 

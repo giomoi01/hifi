@@ -8,6 +8,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   final dependencies = AppDependencies();
+  await dependencies.storageService.clearTransientVaultTempFiles();
   final hasPin = await dependencies.authRepository.hasPinSetup();
   await dependencies.settingsRepository.loadSettings();
   final nextRoute = hasPin

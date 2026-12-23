@@ -49,6 +49,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
       _unregisterCurrent();
       final encryptedPath = await _storageService.findExistingEncryptedFilePath(
         item.encryptedFileName,
+        mode: _authRepository.activeMode,
       );
       final uri = await _proxyService.registerVideo(
         item: item,

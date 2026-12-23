@@ -13,7 +13,7 @@ class AppSettings {
     this.externalStoragePath,
     this.intruderSelfieEnabled = false,
     this.intruderThreshold = 3,
-    this.appIcon = 'calculator',
+    this.appIcon = 'hifi',
   });
 
   /// Creates an [AppSettings] instance from a serialized map.
@@ -26,7 +26,7 @@ class AppSettings {
       intruderSelfieEnabled:
           _parseBool(map['intruder_selfie_enabled'], fallback: false),
       intruderThreshold: _parseInt(map['intruder_threshold'], fallback: 3),
-      appIcon: _parseNonEmptyString(map['app_icon'], fallback: 'calculator'),
+      appIcon: map['app_icon'] == 'calculator' ? 'calculator' : 'hifi',
     );
   }
 
@@ -74,14 +74,6 @@ class AppSettings {
   static int _parseInt(Object? value, {required int fallback}) {
     if (value is int && value > 0) return value;
     if (value is num && value.toInt() > 0) return value.toInt();
-    return fallback;
-  }
-
-  static String _parseNonEmptyString(
-    Object? value, {
-    required String fallback,
-  }) {
-    if (value is String && value.isNotEmpty) return value;
     return fallback;
   }
 

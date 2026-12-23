@@ -115,6 +115,7 @@ class AppDependencies {
             storageService: storage,
             thumbnailService: thumbnail,
             nativeMediaService: nativeMedia,
+            sessionModeProvider: () => auth.activeMode,
           ),
       noteRepository: noteRepository ??
           NoteRepository(databaseService: database),

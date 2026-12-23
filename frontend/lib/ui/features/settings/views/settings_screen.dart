@@ -464,7 +464,7 @@ class SettingsScreen extends StatelessWidget {
   }
 
   String _appIconLabel(String appIcon) {
-    return appIcon == 'notes' ? 'Ghi chú' : 'Máy tính';
+    return appIcon == 'calculator' ? 'Máy tính' : 'Hifi';
   }
 
   Future<void> _handleAppIconTap(BuildContext context) async {
@@ -695,24 +695,24 @@ class _AppIconPickerSheet extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             const Text(
-              'Thay đổi biểu tượng hiển thị trên màn hình chính',
+              'Thay đổi tên và biểu tượng hiển thị trên màn hình chính (có thể mất 2–5 giây để cập nhật)',
               style: SettingsStyles.itemSubtitleStyle,
             ),
             const SizedBox(height: 16),
             _buildOptionTile(
               context,
-              id: 'calculator',
-              icon: Icons.calculate_outlined,
-              title: 'Máy tính (Mặc định)',
-              subtitle: 'Hiển thị như ứng dụng máy tính thông thường',
+              id: 'hifi',
+              icon: Icons.shield_outlined,
+              title: 'Hifi (Mặc định)',
+              subtitle: 'Hiển thị tên Hifi và biểu tượng kho bảo vệ gốc',
             ),
             const SizedBox(height: 10),
             _buildOptionTile(
               context,
-              id: 'notes',
-              icon: Icons.note_alt_outlined,
-              title: 'Ghi chú (Ngụy trang phụ)',
-              subtitle: 'Hiển thị như ứng dụng ghi chú cá nhân',
+              id: 'calculator',
+              icon: Icons.calculate_outlined,
+              title: 'Máy tính (Ngụy trang)',
+              subtitle: 'Đổi tên thành "Máy tính" và biểu tượng máy tính thuần',
             ),
           ],
         ),

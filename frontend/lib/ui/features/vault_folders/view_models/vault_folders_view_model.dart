@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
@@ -25,6 +26,8 @@ class VaultFoldersViewModel extends ChangeNotifier {
   List<VaultFolder> _folders = const [];
   bool _isLoading = false;
   bool _isBusy = false;
+  bool _cancelRequested = false;
+  bool _disposed = false;
   bool _isUpdateDownloaded = false;
   bool _hasCheckedUpdateThisSession = false;
   StreamSubscription<void>? _updateDownloadedSub;
@@ -43,7 +46,7 @@ class VaultFoldersViewModel extends ChangeNotifier {
   })  : _uuid = uuid ?? const Uuid() {
     _updateDownloadedSub = _appUpdateService?.onUpdateDownloaded.listen((_) {
       _isUpdateDownloaded = true;
-      notifyListeners();
+      _notifySafely();
     });
   }
 
@@ -55,6 +58,17 @@ class VaultFoldersViewModel extends ChangeNotifier {
 
   /// Whether a mutation (create, delete, import, note) is running.
   bool get isBusy => _isBusy;
+
+  /// Whether the user requested cancelling the active batch operation.
+  bool get isCancelling => _cancelRequested;
+
+  /// Requests graceful cancellation of the active multi-file batch operation.
+  void cancelOperation() {
+    if (!_isBusy || _cancelRequested) return;
+    _cancelRequested = true;
+    _progressText = 'Đang hủy...';
+    _notifySafely();
+  }
 
   /// Determinate progress `[0..1]` for multi-file operations, or `null` if indeterminate.
   double? get progress => _progress;
@@ -89,7 +103,7 @@ class VaultFoldersViewModel extends ChangeNotifier {
       final info = await updateService.checkForUpdate();
       if (info.isDownloaded) {
         _isUpdateDownloaded = true;
-        notifyListeners();
+        _notifySafely();
         return;
       }
       if (!info.available) return;
@@ -115,6 +129,7 @@ class VaultFoldersViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _updateDownloadedSub?.cancel();
     super.dispose();
   }
@@ -123,13 +138,19 @@ class VaultFoldersViewModel extends ChangeNotifier {
   Future<void> loadFolders() async {
     _isLoading = true;
     _errorMessage = null;
-    notifyListeners();
+    _notifySafely();
     try {
       _folders = await _folderRepository.getAllFolders();
     } catch (e) {
       _errorMessage = 'Không thể tải danh sách thư mục: $e';
     } finally {
       _isLoading = false;
+      _notifySafely();
+    }
+  }
+
+  void _notifySafely() {
+    if (!_disposed) {
       notifyListeners();
     }
   }
@@ -170,7 +191,7 @@ class VaultFoldersViewModel extends ChangeNotifier {
     }
   }
 
-  /// Encrypts and imports files at [paths] into [folderId], returning imported count.
+  /// Encrypts and imports files at [paths] into [folderId] with duplicate skipping.
   Future<int> importFiles({
     required String folderId,
     required List<String> paths,
@@ -186,16 +207,15 @@ class VaultFoldersViewModel extends ChangeNotifier {
     _setBusy(true);
     var imported = 0;
     try {
-      for (var i = 0; i < paths.length; i++) {
-        _updateProgress('Đang ẩn', i + 1, paths.length);
-        await _mediaRepository.importFile(
-          sourcePath: paths[i],
-          folderId: folderId,
-          type: type,
-          masterKey: masterKey,
-        );
-        imported++;
-      }
+      final result = await _mediaRepository.importFilesBatch(
+        paths: paths,
+        folderId: folderId,
+        type: type,
+        masterKey: masterKey,
+        onProgress: (c, t) => _updateProgress('Đang ẩn', c, t),
+        isCancelled: () => _cancelRequested,
+      );
+      imported = result.importedCount;
       _folders = await _folderRepository.getAllFolders();
     } catch (e) {
       _errorMessage = 'Lỗi khi nhập tệp: $e';
@@ -210,11 +230,29 @@ class VaultFoldersViewModel extends ChangeNotifier {
 
   /// Checks native Share intent queue after unlocking the main vault.
   Future<void> loadPendingSharedFiles(NativeMediaPort nativeMedia) async {
-    if (_authRepository.isDecoyMode) return;
+    if (_authRepository.activeMasterKey == null || _authRepository.isDecoyMode) {
+      return;
+    }
     final incoming = await nativeMedia.consumePendingSharedFiles();
     if (incoming.isEmpty) return;
     _pendingSharedFiles = [..._pendingSharedFiles, ...incoming];
-    notifyListeners();
+    _notifySafely();
+  }
+
+  /// Discards queued shared files and cleans up their temporary cache files.
+  Future<void> dismissPendingSharedFiles() async {
+    if (_pendingSharedFiles.isEmpty) return;
+    final entries = List<SafDocumentEntry>.from(_pendingSharedFiles);
+    _pendingSharedFiles = const [];
+    _notifySafely();
+    for (final entry in entries) {
+      try {
+        final file = File(entry.tempPath);
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (_) {}
+    }
   }
 
   /// Imports queued shared files into [folderId] and clears the queue.
@@ -222,7 +260,7 @@ class VaultFoldersViewModel extends ChangeNotifier {
     if (_isBusy || _pendingSharedFiles.isEmpty) return null;
     final entries = List<SafDocumentEntry>.from(_pendingSharedFiles);
     _pendingSharedFiles = const [];
-    notifyListeners();
+    _notifySafely();
     return hideSafDocuments(
       folderId: folderId,
       entries: entries,
@@ -252,6 +290,7 @@ class VaultFoldersViewModel extends ChangeNotifier {
         masterKey: masterKey,
         deleteOriginals: deleteOriginals,
         onProgress: (c, t) => _updateProgress('Đang ẩn', c, t),
+        isCancelled: () => _cancelRequested,
       );
       _folders = await _folderRepository.getAllFolders();
       return result;
@@ -283,6 +322,7 @@ class VaultFoldersViewModel extends ChangeNotifier {
         masterKey: masterKey,
         deleteOriginals: deleteOriginals,
         onProgress: (c, t) => _updateProgress('Đang ẩn', c, t),
+        isCancelled: () => _cancelRequested,
       );
       _folders = await _folderRepository.getAllFolders();
       return result;
@@ -334,22 +374,23 @@ class VaultFoldersViewModel extends ChangeNotifier {
     _progress = (current / total).clamp(0.0, 1.0);
     final pct = (_progress! * 100).round();
     _progressText = '$label $current/$total ($pct%)';
-    notifyListeners();
+    _notifySafely();
   }
 
   void _setBusy(bool value) {
     _isBusy = value;
+    _cancelRequested = false;
     if (value) {
       _errorMessage = null;
     } else {
       _progress = null;
       _progressText = null;
     }
-    notifyListeners();
+    _notifySafely();
   }
 
   void _setError(String message) {
     _errorMessage = message;
-    notifyListeners();
+    _notifySafely();
   }
 }

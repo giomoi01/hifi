@@ -7,6 +7,7 @@ import 'package:hifi/data/repositories/folder_repository.dart';
 import 'package:hifi/data/repositories/media_repository.dart';
 import 'package:hifi/data/repositories/note_repository.dart';
 import 'package:hifi/data/services/crypto_service.dart';
+import 'package:hifi/data/services/native_media_service.dart';
 import 'package:hifi/data/services/storage_service.dart';
 import 'package:hifi/domain/models/vault_folder.dart';
 import 'package:hifi/domain/models/vault_item.dart';
@@ -243,6 +244,38 @@ class _CryptoTempMediaRepository implements MediaRepository {
     for (final item in toDelete) {
       await _storage.deleteEncryptedFile(item.encryptedFileName);
     }
+  }
+
+  @override
+  Future<HideBatchResult> importFilesBatch({
+    required List<String> paths,
+    required String folderId,
+    required VaultItemType type,
+    required Uint8List masterKey,
+    void Function(int current, int total)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    var imported = 0;
+    var cancelled = false;
+    for (var i = 0; i < paths.length; i++) {
+      if (isCancelled?.call() == true) {
+        cancelled = true;
+        break;
+      }
+      onProgress?.call(i + 1, paths.length);
+      await importFile(
+        sourcePath: paths[i],
+        folderId: folderId,
+        type: type,
+        masterKey: masterKey,
+      );
+      imported++;
+    }
+    return HideBatchResult(
+      importedCount: imported,
+      deleteStatus: OriginalDeleteStatus.deleted,
+      cancelled: cancelled,
+    );
   }
 
   @override

@@ -61,6 +61,9 @@ class _StubAuthRepo implements AuthRepository {
   final bool decoyMode;
 
   @override
+  Uint8List? get activeMasterKey => Uint8List(32);
+
+  @override
   bool get isDecoyMode => decoyMode;
 
   @override

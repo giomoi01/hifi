@@ -247,12 +247,14 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun switchLauncherAlias(iconId: String?): Boolean {
-        if (iconId != "calculator" && iconId != "notes") return false
+        if (iconId != "hifi" && iconId != "calculator") return false
+        val hifiComponent = ComponentName(this, "$packageName.HifiAlias")
         val calcComponent = ComponentName(this, "$packageName.CalculatorAlias")
-        val notesComponent = ComponentName(this, "$packageName.NotesAlias")
-        val enableNotes = iconId == "notes"
-        setAliasEnabled(if (enableNotes) notesComponent else calcComponent, true)
-        setAliasEnabled(if (enableNotes) calcComponent else notesComponent, false)
+        val target = if (iconId == "calculator") calcComponent else hifiComponent
+        val other = if (iconId == "calculator") hifiComponent else calcComponent
+        // Enable target alias first so launcher always has an active entry point.
+        setAliasEnabled(target, true)
+        setAliasEnabled(other, false)
         return true
     }
 
@@ -270,12 +272,12 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun currentLauncherAlias(): String {
-        val notesComponent = ComponentName(this, "$packageName.NotesAlias")
-        val state = packageManager.getComponentEnabledSetting(notesComponent)
+        val calcComponent = ComponentName(this, "$packageName.CalculatorAlias")
+        val state = packageManager.getComponentEnabledSetting(calcComponent)
         return if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
-            "notes"
-        } else {
             "calculator"
+        } else {
+            "hifi"
         }
     }
 }

@@ -220,13 +220,13 @@ Future<void> _encryptFileCtr(
   } finally {
     await source.close();
     await dest.close();
+    if (!completed) {
+      final tmpFile = File(tmpPath);
+      if (await tmpFile.exists()) await tmpFile.delete();
+    }
   }
 
   final tmpFile = File(tmpPath);
-  if (!completed) {
-    if (await tmpFile.exists()) await tmpFile.delete();
-    return;
-  }
   final encryptedLength = await tmpFile.length();
   if (encryptedLength != CryptoService.ctrIvLength + sourceLength) {
     if (await tmpFile.exists()) await tmpFile.delete();

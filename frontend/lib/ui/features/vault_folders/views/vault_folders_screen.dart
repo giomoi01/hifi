@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -9,6 +10,7 @@ import '../../../../domain/models/vault_item.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/vault_action_dialogs.dart';
 import '../view_models/vault_folders_view_model.dart';
+import 'vault_folders_dialogs.dart';
 import 'vault_folders_styles.dart';
 
 /// Callback signature for picking files to import into the vault.
@@ -137,13 +139,26 @@ class VaultFoldersScreen extends StatelessWidget {
           ),
           if (viewModel.progressText != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  viewModel.progressText!,
-                  style: VaultFoldersStyles.summarySubtitleStyle,
-                ),
+              padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      viewModel.progressText!,
+                      style: VaultFoldersStyles.summarySubtitleStyle,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed:
+                        viewModel.isCancelling ? null : viewModel.cancelOperation,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 30),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text('Hủy'),
+                  ),
+                ],
               ),
             ),
         ],
@@ -233,6 +248,11 @@ class VaultFoldersScreen extends StatelessWidget {
               style: VaultFoldersStyles.summarySubtitleStyle,
             ),
           ),
+          TextButton(
+            onPressed: viewModel.isBusy ? null : viewModel.dismissPendingSharedFiles,
+            child: const Text('Hủy'),
+          ),
+          const SizedBox(width: 4),
           FilledButton(
             onPressed: viewModel.isBusy
                 ? null
@@ -245,12 +265,26 @@ class VaultFoldersScreen extends StatelessWidget {
   }
 
   Future<void> _handleImportSharedFiles(BuildContext context) async {
-    final targetFolder = viewModel.folders
+    final candidates = viewModel.folders
         .where((f) => f.type != 'system_note' && f.type != 'note')
-        .firstOrNull;
-    if (targetFolder == null) return;
+        .toList();
+    if (candidates.isEmpty) return;
+
+    final targetFolder = candidates.length == 1
+        ? candidates.first
+        : await showDialog<VaultFolder>(
+            context: context,
+            builder: (_) => ShareTargetFolderDialog(
+              folders: candidates,
+              fileCount: viewModel.pendingSharedFiles.length,
+            ),
+          );
+    if (targetFolder == null || !context.mounted) return;
+
     final result = await viewModel.importPendingSharedFiles(targetFolder.id);
-    if (result != null && context.mounted) {
+    if (result != null &&
+        (result.importedCount > 0 || result.skippedDuplicateCount > 0) &&
+        context.mounted) {
       await VaultActionDialogs.showHideResultDialog(
         context,
         result,
@@ -338,7 +372,7 @@ class VaultFoldersScreen extends StatelessWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (sheetContext) => _ImportBottomSheet(
+      builder: (sheetContext) => VaultImportBottomSheet(
         onPickMedia: () {
           Navigator.of(sheetContext).pop();
           _showMediaTypePicker(context);
@@ -543,7 +577,7 @@ class VaultFoldersScreen extends StatelessWidget {
   Future<void> _showCreateFolderDialog(BuildContext context) async {
     final name = await showDialog<String>(
       context: context,
-      builder: (_) => const _CreateFolderDialog(),
+      builder: (_) => const CreateFolderDialog(),
     );
     final trimmed = name?.trim() ?? '';
     if (trimmed.isNotEmpty) {
@@ -557,7 +591,7 @@ class VaultFoldersScreen extends StatelessWidget {
 
     final result = await showDialog<({String title, String content})>(
       context: context,
-      builder: (_) => const _CreateNoteDialog(),
+      builder: (_) => const CreateNoteDialog(),
     );
     if (result == null) return;
 
@@ -750,205 +784,7 @@ class _CreateFolderCard extends StatelessWidget {
   }
 }
 
-class _ImportBottomSheet extends StatelessWidget {
-  const _ImportBottomSheet({
-    required this.onPickMedia,
-    required this.onPickDocument,
-    required this.onCreateNote,
-    required this.onCreateFolder,
-  });
-
-  final VoidCallback onPickMedia;
-  final VoidCallback onPickDocument;
-  final VoidCallback onCreateNote;
-  final VoidCallback onCreateFolder;
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildDragHandle(),
-            const SizedBox(height: 14),
-            const Text('Thêm vào kho', style: VaultFoldersStyles.sheetTitleStyle),
-            const SizedBox(height: 12),
-            _buildOption(
-              icon: Icons.perm_media_rounded,
-              visual: VaultFoldersStyles.visualForType('image'),
-              title: 'Nhập Ảnh / Video',
-              subtitle: 'Mã hóa ảnh hoặc video từ thiết bị',
-              onTap: onPickMedia,
-            ),
-            _buildOption(
-              icon: Icons.upload_file_rounded,
-              visual: VaultFoldersStyles.visualForType('document'),
-              title: 'Nhập Tài liệu',
-              subtitle: 'Lưu trữ PDF, văn bản và tệp riêng tư',
-              onTap: onPickDocument,
-            ),
-            _buildOption(
-              icon: Icons.note_add_rounded,
-              visual: VaultFoldersStyles.visualForType('note'),
-              title: 'Tạo Ghi chú mới',
-              subtitle: 'Viết ghi chú được mã hóa hoàn toàn',
-              onTap: onCreateNote,
-            ),
-            _buildOption(
-              icon: Icons.create_new_folder_rounded,
-              visual: VaultFoldersStyles.visualForType('custom'),
-              title: 'Tạo Thư mục mới',
-              subtitle: 'Phân loại tệp theo chủ đề riêng',
-              onTap: onCreateFolder,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDragHandle() {
-    return Center(
-      child: Container(
-        width: 36,
-        height: 4,
-        decoration: VaultFoldersStyles.sheetHandleDecoration,
-      ),
-    );
-  }
-
-  Widget _buildOption({
-    required IconData icon,
-    required FolderCardVisual visual,
-    required String title,
-    required String subtitle,
-    required VoidCallback onTap,
-  }) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-      leading: Container(
-        width: 44,
-        height: 44,
-        decoration: VaultFoldersStyles.sheetIconBadgeDecoration(visual.gradientColors, visual.shadowColor),
-        child: Icon(icon, color: Colors.white, size: 22),
-      ),
-      title: Text(title, style: VaultFoldersStyles.sheetOptionTitleStyle),
-      subtitle: Text(subtitle, style: VaultFoldersStyles.sheetOptionSubtitleStyle),
-      onTap: onTap,
-    );
-  }
-}
-
-/// Dialog for creating a new folder, managing its own controller lifecycle.
-class _CreateFolderDialog extends StatefulWidget {
-  const _CreateFolderDialog();
-
-  @override
-  State<_CreateFolderDialog> createState() => _CreateFolderDialogState();
-}
-
-class _CreateFolderDialogState extends State<_CreateFolderDialog> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: AppColors.surface,
-      scrollable: true,
-      title: const Text('Tạo thư mục mới'),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        decoration: const InputDecoration(hintText: 'Nhập tên thư mục', border: OutlineInputBorder()),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(null), child: const Text('Hủy')),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(_controller.text),
-          style: VaultFoldersStyles.primaryDialogButtonStyle,
-          child: const Text('Tạo'),
-        ),
-      ],
-    );
-  }
-}
-
-/// Dialog for creating a quick note, managing its own controller lifecycles.
-class _CreateNoteDialog extends StatefulWidget {
-  const _CreateNoteDialog();
-
-  @override
-  State<_CreateNoteDialog> createState() => _CreateNoteDialogState();
-}
-
-class _CreateNoteDialogState extends State<_CreateNoteDialog> {
-  late final TextEditingController _titleController;
-  late final TextEditingController _contentController;
-
-  @override
-  void initState() {
-    super.initState();
-    _titleController = TextEditingController();
-    _contentController = TextEditingController();
-  }
-
-  @override
-  void dispose() {
-    _titleController.dispose();
-    _contentController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: AppColors.surface,
-      scrollable: true,
-      title: const Text('Tạo ghi chú mới'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _titleController,
-            autofocus: true,
-            decoration: const InputDecoration(hintText: 'Tiêu đề', border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _contentController,
-            maxLines: 3,
-            decoration: const InputDecoration(hintText: 'Nội dung bí mật...', border: OutlineInputBorder()),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(null), child: const Text('Hủy')),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop((title: _titleController.text, content: _contentController.text)),
-          style: VaultFoldersStyles.primaryDialogButtonStyle,
-          child: const Text('Lưu'),
-        ),
-      ],
-    );
-  }
-}
-
-/// Shows a one-time SnackBar when a background Play update finishes downloading.
+/// Listens for downloaded updates and refreshes incoming shared files on resume.
 class _UpdateDownloadedListener extends StatefulWidget {
   const _UpdateDownloadedListener({
     required this.viewModel,
@@ -963,14 +799,25 @@ class _UpdateDownloadedListener extends StatefulWidget {
       _UpdateDownloadedListenerState();
 }
 
-class _UpdateDownloadedListenerState extends State<_UpdateDownloadedListener> {
+class _UpdateDownloadedListenerState extends State<_UpdateDownloadedListener>
+    with WidgetsBindingObserver {
   bool _hasShownPrompt = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.viewModel.addListener(_checkAndShowPrompt);
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkAndShowPrompt());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    final deps = VaultActionDialogs.maybeDependencies(context);
+    if (deps != null) {
+      unawaited(widget.viewModel.loadPendingSharedFiles(deps.nativeMediaService));
+    }
   }
 
   @override
@@ -984,6 +831,7 @@ class _UpdateDownloadedListenerState extends State<_UpdateDownloadedListener> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.viewModel.removeListener(_checkAndShowPrompt);
     super.dispose();
   }

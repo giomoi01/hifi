@@ -135,13 +135,26 @@ class FolderDetailScreen extends StatelessWidget {
           ),
           if (viewModel.progressText != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  viewModel.progressText!,
-                  style: FolderDetailStyles.itemMetaStyle,
-                ),
+              padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      viewModel.progressText!,
+                      style: FolderDetailStyles.itemMetaStyle,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed:
+                        viewModel.isCancelling ? null : viewModel.cancelOperation,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 30),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text('Hủy'),
+                  ),
+                ],
               ),
             ),
         ],
@@ -476,7 +489,11 @@ class FolderDetailScreen extends StatelessWidget {
     }
 
     final result = await viewModel.unhideSelected(customDir: customDir);
-    if (result != null && context.mounted && viewModel.errorMessage == null) {
+    if (result != null &&
+        result.restoredCount > 0 &&
+        result.destinations.isNotEmpty &&
+        context.mounted &&
+        viewModel.errorMessage == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(

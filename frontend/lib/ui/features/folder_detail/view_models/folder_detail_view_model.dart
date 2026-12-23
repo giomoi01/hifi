@@ -35,6 +35,7 @@ class FolderDetailViewModel extends ChangeNotifier {
   bool _isSelectionMode = false;
   bool _isLoading = false;
   bool _isBusy = false;
+  bool _cancelRequested = false;
   bool _disposed = false;
   double? _progress;
   String? _progressText;
@@ -80,6 +81,17 @@ class FolderDetailViewModel extends ChangeNotifier {
 
   /// Whether an import, delete, move, or export operation is running.
   bool get isBusy => _isBusy;
+
+  /// Whether the user requested cancelling the active batch operation.
+  bool get isCancelling => _cancelRequested;
+
+  /// Requests graceful cancellation of the active multi-file batch operation.
+  void cancelOperation() {
+    if (!_isBusy || _cancelRequested) return;
+    _cancelRequested = true;
+    _progressText = 'Đang hủy...';
+    _notifySafely();
+  }
 
   /// Whether this folder stores secret text notes instead of encrypted files.
   bool get isNoteFolder =>
@@ -187,7 +199,7 @@ class FolderDetailViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Encrypts and imports files at [paths] into this folder.
+  /// Encrypts and imports files at [paths] into this folder with duplicate skipping.
   Future<int> importFiles(List<String> paths, VaultItemType type) async {
     if (_isBusy || paths.isEmpty || isNoteFolder) return 0;
     final masterKey = _requireMasterKey();
@@ -196,16 +208,15 @@ class FolderDetailViewModel extends ChangeNotifier {
     _setBusy(true);
     var imported = 0;
     try {
-      for (var i = 0; i < paths.length; i++) {
-        _updateProgress('Đang ẩn', i + 1, paths.length);
-        await _mediaRepository.importFile(
-          sourcePath: paths[i],
-          folderId: _folder.id,
-          type: type,
-          masterKey: masterKey,
-        );
-        imported++;
-      }
+      final result = await _mediaRepository.importFilesBatch(
+        paths: paths,
+        folderId: _folder.id,
+        type: type,
+        masterKey: masterKey,
+        onProgress: (c, t) => _updateProgress('Đang ẩn', c, t),
+        isCancelled: () => _cancelRequested,
+      );
+      imported = result.importedCount;
       await _fetchFolderData();
     } catch (e) {
       _errorMessage = 'Lỗi khi nhập tệp: $e';
@@ -235,6 +246,7 @@ class FolderDetailViewModel extends ChangeNotifier {
         masterKey: masterKey,
         deleteOriginals: deleteOriginals,
         onProgress: (c, t) => _updateProgress('Đang ẩn', c, t),
+        isCancelled: () => _cancelRequested,
       );
       await _fetchFolderData();
       return result;
@@ -263,6 +275,7 @@ class FolderDetailViewModel extends ChangeNotifier {
         masterKey: masterKey,
         deleteOriginals: deleteOriginals,
         onProgress: (c, t) => _updateProgress('Đang ẩn', c, t),
+        isCancelled: () => _cancelRequested,
       );
       await _fetchFolderData();
       return result;
@@ -289,14 +302,17 @@ class FolderDetailViewModel extends ChangeNotifier {
         masterKey: masterKey,
         customDir: customDir,
         onProgress: (c, t) => _updateProgress('Đang bỏ ẩn', c, t),
+        isCancelled: () => _cancelRequested,
       );
       _clearSelectionState();
-      await _fetchFolderData();
       return result;
     } catch (e) {
       _errorMessage = 'Không thể bỏ ẩn tệp: $e';
       return null;
     } finally {
+      try {
+        await _fetchFolderData();
+      } catch (_) {}
       _setBusy(false);
     }
   }
@@ -352,6 +368,7 @@ class FolderDetailViewModel extends ChangeNotifier {
       final selectedItems =
           _items.where((item) => _selectedIds.contains(item.id)).toList();
       for (var i = 0; i < selectedItems.length; i++) {
+        if (_cancelRequested) break;
         _updateProgress('Đang xuất', i + 1, selectedItems.length);
         final item = selectedItems[i];
         final destPath = await _resolveUniqueDestPath(
@@ -444,6 +461,7 @@ class FolderDetailViewModel extends ChangeNotifier {
 
   void _setBusy(bool value) {
     _isBusy = value;
+    _cancelRequested = false;
     if (value) {
       _errorMessage = null;
     } else {

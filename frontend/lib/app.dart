@@ -70,7 +70,7 @@ class _HifiAppState extends State<HifiApp> with WidgetsBindingObserver {
     return Provider<AppDependencies>.value(
       value: _dependencies,
       child: MaterialApp.router(
-        title: 'Máy tính',
+        title: 'Hifi',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light,
         routerConfig: _router,

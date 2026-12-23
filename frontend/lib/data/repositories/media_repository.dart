@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/models/vault_item.dart';
+import '../../domain/models/vault_session_mode.dart';
 import '../services/auto_lock_guard.dart';
 import '../services/crypto_service.dart';
 import '../services/database_service.dart';
@@ -36,11 +37,13 @@ class HideBatchResult {
   final int importedCount;
   final int skippedDuplicateCount;
   final OriginalDeleteStatus deleteStatus;
+  final bool cancelled;
 
   const HideBatchResult({
     required this.importedCount,
     this.skippedDuplicateCount = 0,
     required this.deleteStatus,
+    this.cancelled = false,
   });
 }
 
@@ -56,6 +59,7 @@ class MediaRepository {
   final StorageService _storageService;
   final VideoThumbnailPort? _thumbnailService;
   final NativeMediaPort? _nativeMediaService;
+  final VaultSessionMode Function() _sessionModeProvider;
   final Uuid _uuid;
 
   MediaRepository({
@@ -64,8 +68,15 @@ class MediaRepository {
     required this._storageService,
     this._thumbnailService,
     this._nativeMediaService,
+    VaultSessionMode Function()? sessionModeProvider,
     Uuid? uuid,
-  }) : _uuid = uuid ?? const Uuid();
+  })  : _sessionModeProvider =
+            sessionModeProvider ?? _defaultSessionMode,
+        _uuid = uuid ?? const Uuid();
+
+  static VaultSessionMode _defaultSessionMode() => VaultSessionMode.main;
+
+  VaultSessionMode get _activeMode => _sessionModeProvider();
 
   /// Decrypts an image or document [item] into memory.
   Future<Uint8List> decryptItemBytes({
@@ -75,6 +86,7 @@ class MediaRepository {
     if (item.usesCtrStream) {
       final encPath = await _storageService.findExistingEncryptedFilePath(
         item.encryptedFileName,
+        mode: _activeMode,
       );
       final tempDir = await getTemporaryDirectory();
       final tempPath = p.join(tempDir.path, 'unhide_mem_${_uuid.v4()}');
@@ -87,6 +99,7 @@ class MediaRepository {
     }
     final encrypted = await _storageService.readEncryptedBytes(
       item.encryptedFileName,
+      mode: _activeMode,
     );
     return _cryptoService.decryptBytes(encrypted, masterKey);
   }
@@ -100,9 +113,13 @@ class MediaRepository {
     final thumbName = thumbnailFileName(item.id);
     final thumbPath = await _storageService.findExistingEncryptedFilePath(
       thumbName,
+      mode: _activeMode,
     );
     if (await File(thumbPath).exists()) {
-      final encrypted = await _storageService.readEncryptedBytes(thumbName);
+      final encrypted = await _storageService.readEncryptedBytes(
+        thumbName,
+        mode: _activeMode,
+      );
       return _cryptoService.decryptBytes(encrypted, masterKey);
     }
     if (item.type == VaultItemType.image &&
@@ -130,9 +147,11 @@ class MediaRepository {
     for (final row in rows) {
       await _storageService.deleteEncryptedFile(
         row['encrypted_file_name'] as String,
+        mode: _activeMode,
       );
       await _storageService.deleteEncryptedFile(
         thumbnailFileName(row['id'] as String),
+        mode: _activeMode,
       );
     }
   }
@@ -146,12 +165,67 @@ class MediaRepository {
     if (item.usesCtrStream) {
       final encPath = await _storageService.findExistingEncryptedFilePath(
         item.encryptedFileName,
+        mode: _activeMode,
       );
       await _cryptoService.decryptFile(encPath, destPath, masterKey);
       return;
     }
     final plainBytes = await decryptItemBytes(item: item, masterKey: masterKey);
     await File(destPath).writeAsBytes(plainBytes, flush: true);
+  }
+
+  /// Re-encrypts edited text [plainBytes] for [item] and updates DB metadata.
+  Future<VaultItem> updateDocumentTextBytes({
+    required VaultItem item,
+    required Uint8List plainBytes,
+    required Uint8List masterKey,
+  }) async {
+    final sizeBytes = plainBytes.length;
+    final hash = await Isolate.run(() async {
+      final digest = await Sha256().hash(plainBytes);
+      return digest.bytes
+          .map((b) => b.toRadixString(16).padLeft(2, '0'))
+          .join();
+    });
+    final useCtr = sizeBytes > streamingThresholdBytes;
+    if (useCtr) {
+      final tempDir = await getTemporaryDirectory();
+      final tempPath = p.join(tempDir.path, 'unhide_edit_${_uuid.v4()}');
+      try {
+        await File(tempPath).writeAsBytes(plainBytes, flush: true);
+        final destPath = await _storageService.getEncryptedFilePath(
+          item.encryptedFileName,
+          mode: _activeMode,
+        );
+        await _cryptoService.encryptFile(tempPath, destPath, masterKey);
+      } finally {
+        await _safeDeleteFile(tempPath);
+      }
+    } else {
+      final encrypted = await _cryptoService.encryptBytes(plainBytes, masterKey);
+      await _storageService.writeEncryptedBytes(
+        item.encryptedFileName,
+        encrypted,
+        mode: _activeMode,
+      );
+    }
+    await _verifyEncryptedFile(item.encryptedFileName, useCtr, sizeBytes);
+    final cipherMode = useCtr ? 'ctr' : 'gcm';
+    await _databaseService.database.update(
+      'items',
+      {
+        'size_bytes': sizeBytes,
+        'content_hash': hash,
+        'cipher_mode': cipherMode,
+      },
+      where: 'id = ?',
+      whereArgs: [item.id],
+    );
+    return item.copyWith(
+      sizeBytes: sizeBytes,
+      contentHash: hash,
+      cipherMode: cipherMode,
+    );
   }
 
   /// Returns a single [VaultItem] by [id], or `null` if not found.
@@ -199,6 +273,7 @@ class MediaRepository {
     required Uint8List masterKey,
     bool deleteOriginals = true,
     void Function(int current, int total)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     final native = _nativeMediaService;
     if (native == null) {
@@ -207,8 +282,13 @@ class MediaRepository {
     final urisToDelete = <String>[];
     var imported = 0;
     var skippedDuplicates = 0;
+    var cancelled = false;
 
     for (var i = 0; i < entries.length; i++) {
+      if (isCancelled?.call() == true) {
+        cancelled = true;
+        break;
+      }
       onProgress?.call(i + 1, entries.length);
       final entry = entries[i];
       final tempPath = await native.copyUriToTemp(
@@ -254,6 +334,7 @@ class MediaRepository {
       importedCount: imported,
       skippedDuplicateCount: skippedDuplicates,
       deleteStatus: deleteStatus,
+      cancelled: cancelled,
     );
   }
 
@@ -264,12 +345,21 @@ class MediaRepository {
     required Uint8List masterKey,
     bool deleteOriginals = true,
     void Function(int current, int total)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     final urisToDelete = <String>[];
     var imported = 0;
     var skippedDuplicates = 0;
+    var cancelled = false;
 
     for (var i = 0; i < entries.length; i++) {
+      if (isCancelled?.call() == true) {
+        cancelled = true;
+        for (var j = i; j < entries.length; j++) {
+          await _safeDeleteFile(entries[j].tempPath);
+        }
+        break;
+      }
       onProgress?.call(i + 1, entries.length);
       final entry = entries[i];
       final inferredType = _inferItemType(entry.mimeType, entry.displayName);
@@ -312,6 +402,48 @@ class MediaRepository {
       importedCount: imported,
       skippedDuplicateCount: skippedDuplicates,
       deleteStatus: deleteStatus,
+      cancelled: cancelled,
+    );
+  }
+
+  /// Imports local [paths] with SHA-256 deduplication and optional cancellation.
+  Future<HideBatchResult> importFilesBatch({
+    required List<String> paths,
+    required String folderId,
+    required VaultItemType type,
+    required Uint8List masterKey,
+    void Function(int current, int total)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    var imported = 0;
+    var skippedDuplicates = 0;
+    var cancelled = false;
+    for (var i = 0; i < paths.length; i++) {
+      if (isCancelled?.call() == true) {
+        cancelled = true;
+        break;
+      }
+      onProgress?.call(i + 1, paths.length);
+      final path = paths[i];
+      final hash = await _computeFileSha256(path);
+      if (hash != null && await hasDuplicateHash(hash, folderId: folderId)) {
+        skippedDuplicates++;
+        continue;
+      }
+      await importFile(
+        sourcePath: path,
+        folderId: folderId,
+        type: type,
+        masterKey: masterKey,
+        precomputedHash: hash,
+      );
+      imported++;
+    }
+    return HideBatchResult(
+      importedCount: imported,
+      skippedDuplicateCount: skippedDuplicates,
+      deleteStatus: OriginalDeleteStatus.userCancelled,
+      cancelled: cancelled,
     );
   }
 
@@ -424,11 +556,17 @@ class MediaRepository {
     required Uint8List masterKey,
     String? customDir,
     void Function(int current, int total)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     final destinations = <String>[];
     var restored = 0;
+    var cancelled = false;
 
     for (var i = 0; i < items.length; i++) {
+      if (isCancelled?.call() == true) {
+        cancelled = true;
+        break;
+      }
       onProgress?.call(i + 1, items.length);
       final item = items[i];
       if (customDir != null) {
@@ -498,6 +636,7 @@ class MediaRepository {
     return UnhideBatchResult(
       restoredCount: restored,
       destinations: destinations,
+      cancelled: cancelled,
     );
   }
 
@@ -534,6 +673,7 @@ class MediaRepository {
     if (useCtrStream) {
       final destPath = await _storageService.getEncryptedFilePath(
         encryptedFileName,
+        mode: _activeMode,
       );
       await _cryptoService.encryptFile(sourceFile.path, destPath, masterKey);
       return;
@@ -546,6 +686,7 @@ class MediaRepository {
     await _storageService.writeEncryptedBytes(
       encryptedFileName,
       encryptedBytes,
+      mode: _activeMode,
     );
   }
 
@@ -682,6 +823,7 @@ class MediaRepository {
       await _storageService.writeEncryptedBytes(
         thumbnailFileName(itemId),
         encryptedThumb,
+        mode: _activeMode,
       );
     } on Object {
       // Best-effort thumbnail generation; fallback decodes full image if needed.
@@ -705,6 +847,7 @@ class MediaRepository {
       await _storageService.writeEncryptedBytes(
         thumbnailFileName(itemId),
         encryptedThumb,
+        mode: _activeMode,
       );
     } on Object {
       // Video thumbnail generation is best-effort and must not block import.
@@ -716,7 +859,10 @@ class MediaRepository {
     bool useCtrStream,
     int plainSizeBytes,
   ) async {
-    final path = await _storageService.getEncryptedFilePath(encryptedFileName);
+    final path = await _storageService.getEncryptedFilePath(
+      encryptedFileName,
+      mode: _activeMode,
+    );
     final encFile = File(path);
     if (!await encFile.exists()) {
       throw FileSystemException('Encrypted output file missing.', path);
@@ -741,9 +887,11 @@ class MediaRepository {
 class UnhideBatchResult {
   final int restoredCount;
   final List<String> destinations;
+  final bool cancelled;
 
   const UnhideBatchResult({
     required this.restoredCount,
     required this.destinations,
+    this.cancelled = false,
   });
 }

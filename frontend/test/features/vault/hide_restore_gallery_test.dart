@@ -90,7 +90,8 @@ class _FakeNativeMediaPort implements NativeMediaPort {
   _FakeNativeMediaPort({
     required this.tempSourcePath,
     this.deleteStatus = OriginalDeleteStatus.deleted,
-  }) : permissionGranted = true : failRestore = false;
+  })  : permissionGranted = true,
+        failRestore = false;
 
   final String tempSourcePath;
   final bool permissionGranted;

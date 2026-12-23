@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import 'app_dependencies.dart';
+import 'data/services/icon_switcher_service.dart';
 import 'domain/models/vault_folder.dart';
 import 'domain/models/vault_item.dart';
 import 'domain/models/vault_note.dart';
@@ -116,6 +117,9 @@ Widget _buildPinConfigRoute(BuildContext context, GoRouterState state) {
     child: Builder(
       builder: (context) => PinConfigScreen(
         viewModel: context.read<PinConfigViewModel>(),
+        onDisguiseAsCalculator: mode == PinConfigMode.initial
+            ? () => _enableCalculatorDisguise(deps)
+            : null,
         onCompleted: () async {
           if (context.canPop()) {
             context.pop(true);
@@ -129,6 +133,18 @@ Widget _buildPinConfigRoute(BuildContext context, GoRouterState state) {
       ),
     ),
   );
+}
+
+Future<bool> _enableCalculatorDisguise(AppDependencies deps) async {
+  final switched = await deps.iconSwitcher.switchIcon(
+    AppIconOption.calculatorId,
+  );
+  if (!switched) return false;
+  final current = await deps.settingsRepository.loadSettings();
+  await deps.settingsRepository.saveSettings(
+    current.copyWith(appIcon: AppIconOption.calculatorId),
+  );
+  return true;
 }
 
 Future<void> _lockAndGoCalculator(BuildContext context, AppDependencies deps) async {
@@ -160,10 +176,16 @@ Widget _buildVaultRoute(BuildContext context, GoRouterState state) {
     child: Builder(
       builder: (context) => VaultFoldersScreen(
         viewModel: context.read<VaultFoldersViewModel>(),
-        onFolderTap: (folder) => context.push(
-          AppRoutes.folderDetailPath(folder.id),
-          extra: folder,
-        ),
+        onFolderTap: (folder) async {
+          final viewModel = context.read<VaultFoldersViewModel>();
+          await context.push(
+            AppRoutes.folderDetailPath(folder.id),
+            extra: folder,
+          );
+          if (context.mounted) {
+            await viewModel.loadFolders();
+          }
+        },
         onLockTap: () => _lockAndGoCalculator(context, deps),
         onSettingsTap: () async {
           final viewModel = context.read<VaultFoldersViewModel>();

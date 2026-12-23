@@ -17,7 +17,7 @@ class DocumentViewerViewModel extends ChangeNotifier {
   static const int _maxTextPreviewBytes = 2 * 1024 * 1024; // 2MB
   static const int _maxOfficePreviewBytes = 15 * 1024 * 1024; // 15MB
 
-  final VaultItem item;
+  VaultItem _item;
   final MediaRepository _mediaRepository;
   final AuthRepository _authRepository;
   final NativeMediaPort? _nativeMediaService;
@@ -33,22 +33,35 @@ class DocumentViewerViewModel extends ChangeNotifier {
   int _pdfPageCount = 0;
   int _pdfCurrentPage = 0;
   Uint8List? _pdfPageBytes;
+  bool _isPdfPageLoading = false;
+
+  String _searchQuery = '';
+  bool _isEditingText = false;
+  bool _isSavingText = false;
+
   bool _isLoading = false;
   String? _errorMessage;
 
   DocumentViewerViewModel({
-    required this.item,
+    required VaultItem item,
     required this._mediaRepository,
     required this._authRepository,
     this._nativeMediaService,
-  });
+  }) : _item = item; // ignore: prefer_initializing_formals
 
+  VaultItem get item => _item;
   DocxDocumentContent? get docxContent => _docxContent;
   String? get errorMessage => _errorMessage;
   bool get isLoading => _isLoading;
+  bool get isPdfPageLoading => _isPdfPageLoading;
   bool get isPdf =>
       p.extension(item.originalName).toLowerCase() == '.pdf' ||
       item.mimeType.toLowerCase() == 'application/pdf';
+  bool get isEditableText =>
+      _textPreview != null && !isPdf && _docxContent == null && _xlsxContent == null;
+  bool get isEditingText => _isEditingText;
+  bool get isSavingText => _isSavingText;
+  String get searchQuery => _searchQuery;
   int get pdfCurrentPage => _pdfCurrentPage;
   Uint8List? get pdfPageBytes => _pdfPageBytes;
   int get pdfPageCount => _pdfPageCount;
@@ -137,21 +150,68 @@ class DocumentViewerViewModel extends ChangeNotifier {
     }
   }
 
-  /// Switches to [pageIndex] in a loaded PDF document.
+  /// Switches to [pageIndex] in a loaded PDF document without wiping the screen.
   Future<void> loadPdfPage(int pageIndex) async {
     final path = _pdfTempPath;
     final native = _nativeMediaService;
     if (path == null || native == null) return;
     if (pageIndex < 0 || pageIndex >= _pdfPageCount) return;
 
-    _setLoading(true);
+    _isPdfPageLoading = true;
+    _errorMessage = null;
+    notifyListeners();
     try {
       _pdfCurrentPage = pageIndex;
       _pdfPageBytes = await native.renderPdfPage(path, pageIndex: pageIndex);
     } catch (e) {
       _errorMessage = 'Không thể hiển thị trang PDF: $e';
     } finally {
-      _setLoading(false);
+      _isPdfPageLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Updates the search query used for highlighting matches in TXT preview.
+  void setSearchQuery(String query) {
+    if (_searchQuery == query) return;
+    _searchQuery = query;
+    notifyListeners();
+  }
+
+  /// Toggles inline text editing mode for UTF-8 text documents.
+  void setEditingText(bool editing) {
+    if (!isEditableText && editing) return;
+    _isEditingText = editing;
+    _errorMessage = null;
+    notifyListeners();
+  }
+
+  /// Re-encrypts and persists edited UTF-8 [newContent] into the vault.
+  Future<bool> saveTextContent(String newContent) async {
+    final masterKey = _requireMasterKey();
+    if (masterKey == null) return false;
+
+    _isSavingText = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final bytes = Uint8List.fromList(utf8.encode(newContent));
+      final updated = await _mediaRepository.updateDocumentTextBytes(
+        item: _item,
+        plainBytes: bytes,
+        masterKey: masterKey,
+      );
+      _item = updated;
+      _plainBytes = bytes;
+      _textPreview = newContent;
+      _isEditingText = false;
+      return true;
+    } catch (e) {
+      _errorMessage = 'Không thể lưu tài liệu: $e';
+      return false;
+    } finally {
+      _isSavingText = false;
+      notifyListeners();
     }
   }
 

@@ -385,4 +385,52 @@ void _pinConfigScreenWidgetTests() {
     expect(tester.takeException(), isNull);
     expect(find.text('Xác minh mã dự phòng'), findsOneWidget);
   });
+
+  testWidgets(
+      'PinConfigScreen initial mode offers Calculator disguise guide on finish',
+      (tester) async {
+    final auth = AuthRepository(
+      secureStorage: _InMemorySecureStoragePort(),
+      cryptoService: CryptoService(),
+    );
+    final vm = PinConfigViewModel(
+      authRepository: auth,
+      mode: PinConfigMode.initial,
+    );
+    for (final d in ['1', '2', '3', '4']) {
+      vm.appendDigit(d);
+    }
+    await tester.runAsync(() => vm.submit());
+    for (final d in ['1', '2', '3', '4']) {
+      vm.appendDigit(d);
+    }
+    await tester.runAsync(() => vm.submit());
+
+    var disguised = false;
+    var completed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: PinConfigScreen(
+          viewModel: vm,
+          onDisguiseAsCalculator: () async {
+            disguised = true;
+            return true;
+          },
+          onCompleted: () => completed = true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Hoàn tất'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ngụy trang thành "Máy tính"?'), findsOneWidget);
+    await tester.tap(find.text('Ngụy trang ngay'));
+    await tester.pumpAndSettle();
+
+    expect(disguised, isTrue);
+    expect(completed, isTrue);
+  });
 }

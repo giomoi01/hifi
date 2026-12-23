@@ -9,11 +9,13 @@ class PinConfigScreen extends StatelessWidget {
   const PinConfigScreen({
     required this.viewModel,
     required this.onCompleted,
+    this.onDisguiseAsCalculator,
     super.key,
   });
 
   final PinConfigViewModel viewModel;
   final VoidCallback onCompleted;
+  final Future<bool> Function()? onDisguiseAsCalculator;
 
   static const List<List<String>> _keypadRows = [
     ['1', '2', '3'],
@@ -333,13 +335,59 @@ class PinConfigScreen extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               ElevatedButton(
-                onPressed: onCompleted,
+                onPressed: () => _handleRecoveryDone(context),
                 style: PinConfigStyles.primaryButtonStyle,
                 child: const Text('Hoàn tất'),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _handleRecoveryDone(BuildContext context) async {
+    final disguiseAction = onDisguiseAsCalculator;
+    if (viewModel.mode == PinConfigMode.initial && disguiseAction != null) {
+      final shouldDisguise = await _showDisguiseGuideDialog(context);
+      if (shouldDisguise == true) {
+        await disguiseAction();
+      }
+    }
+    if (!context.mounted) return;
+    onCompleted();
+  }
+
+  Future<bool?> _showDisguiseGuideDialog(BuildContext context) {
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Row(
+          children: [
+            Icon(Icons.calculate_rounded, color: AppColors.primary),
+            SizedBox(width: 8),
+            Expanded(child: Text('Ngụy trang thành "Máy tính"?')),
+          ],
+        ),
+        content: const Text(
+          'Bạn có thể đổi biểu tượng và tên ứng dụng từ Hifi thành "Máy tính" '
+          'để ẩn mình trên màn hình chính.\n\n'
+          'Khi muốn mở kho, chỉ cần mở Máy tính và nhập mã PIN rồi bấm [=]. '
+          'Màn hình chính cần 2–5 giây để cập nhật và bạn có thể đổi lại bất cứ '
+          'lúc nào trong Cài đặt.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Để sau (Giữ Hifi)'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Ngụy trang ngay'),
+          ),
+        ],
       ),
     );
   }

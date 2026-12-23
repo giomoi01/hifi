@@ -15,75 +15,37 @@ import 'package:hifi/ui/core/theme/app_theme.dart';
 import 'package:hifi/ui/features/settings/view_models/settings_view_model.dart';
 import 'package:hifi/ui/features/settings/views/settings_screen.dart';
 
-class _InMemorySecureStorage implements SecureStoragePort {
-  final Map<String, String> _store = {};
-
-  @override
-  Future<String?> read({required String key}) async => _store[key];
-
-  @override
-  Future<void> write({required String key, required String value}) async {
-    _store[key] = value;
-  }
-
-  @override
-  Future<void> delete({required String key}) async {
-    _store.remove(key);
-  }
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  _appSettingsTests();
+  _methodChannelTests();
+  _viewModelTests();
+  _widgetTests();
+  _manifestAndPlistTests();
 }
 
-class _StubFolderRepo implements FolderRepository {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
+void _appSettingsTests() {
+  group('AppSettings.appIcon', () {
+    test('defaults to hifi', () {
+      const settings = AppSettings();
+      expect(settings.appIcon, AppIconOption.hifiId);
+    });
 
-class _StubMediaRepo implements MediaRepository {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
+    test('fromMap, toMap, and copyWith preserve appIcon', () {
+      const original = AppSettings(appIcon: AppIconOption.calculatorId);
+      final map = original.toMap();
+      expect(map['app_icon'], AppIconOption.calculatorId);
 
-class _StubNoteRepo implements NoteRepository {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
+      final restored = AppSettings.fromMap(map);
+      expect(restored.appIcon, AppIconOption.calculatorId);
 
-class _StubAuthRepo implements AuthRepository {
-  _StubAuthRepo({this.decoyMode = false});
+      final fallback = AppSettings.fromMap(<String, dynamic>{'app_icon': ''});
+      expect(fallback.appIcon, AppIconOption.hifiId);
 
-  final bool decoyMode;
-
-  @override
-  bool get isDecoyMode => decoyMode;
-
-  @override
-  Future<bool> hasDecoyPinSetup() async => false;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _StubBackupService implements BackupService {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _FakeIconSwitcher implements IconSwitcherPort {
-  _FakeIconSwitcher({this.shouldSucceed = true});
-
-  final bool shouldSucceed;
-  final List<String> switchedTo = [];
-  String currentIcon = AppIconOption.calculatorId;
-
-  @override
-  Future<bool> switchIcon(String iconId) async {
-    switchedTo.add(iconId);
-    if (!shouldSucceed) return false;
-    currentIcon = iconId;
-    return true;
-  }
-
-  @override
-  Future<String> getCurrentIcon() async => currentIcon;
+      final copied = restored.copyWith(appIcon: AppIconOption.hifiId);
+      expect(copied.appIcon, AppIconOption.hifiId);
+    });
+  });
 }
 
 SettingsViewModel _createViewModel({
@@ -91,7 +53,8 @@ SettingsViewModel _createViewModel({
   IconSwitcherPort? iconSwitcher,
   SettingsRepository? settingsRepository,
 }) {
-  final repo = settingsRepository ??
+  final repo =
+      settingsRepository ??
       SettingsRepository(secureStorage: _InMemorySecureStorage());
   return SettingsViewModel(
     settingsRepository: repo,
@@ -104,52 +67,30 @@ SettingsViewModel _createViewModel({
   );
 }
 
-Future<void> _pumpSettingsScreen(
-  WidgetTester tester,
-  SettingsViewModel viewModel,
-) async {
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: AppTheme.light,
-      home: SettingsScreen(
-        viewModel: viewModel,
-        onChangePinTap: () {},
-        onLockTap: () {},
-      ),
-    ),
-  );
-  await tester.pumpAndSettle();
-}
+void _manifestAndPlistTests() {
+  group('Native manifest & Info.plist configuration', () {
+    test(
+      'AndroidManifest defines Hifi default and Calculator disguise alias',
+      () {
+        final manifest = File('android/app/src/main/AndroidManifest.xml')
+            .readAsStringSync();
 
-void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  _appSettingsTests();
-  _methodChannelTests();
-  _viewModelTests();
-  _widgetTests();
-  _manifestAndPlistTests();
-}
+        expect(manifest, contains('android:label="Hifi"'));
+        expect(manifest, contains('.HifiAlias'));
+        expect(manifest, contains('.CalculatorAlias'));
+        expect(manifest, contains('ic_launcher_calculator'));
+        expect(
+          manifest,
+          contains('android:name="android.permission.INTERNET" />'),
+        );
+      },
+    );
 
-void _appSettingsTests() {
-  group('AppSettings.appIcon', () {
-    test('defaults to calculator', () {
-      const settings = AppSettings();
-      expect(settings.appIcon, AppIconOption.calculatorId);
-    });
+    test('Info.plist sets Hifi display name and alternate icons', () {
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
 
-    test('fromMap, toMap, and copyWith preserve appIcon', () {
-      const original = AppSettings(appIcon: AppIconOption.notesId);
-      final map = original.toMap();
-      expect(map['app_icon'], AppIconOption.notesId);
-
-      final restored = AppSettings.fromMap(map);
-      expect(restored.appIcon, AppIconOption.notesId);
-
-      final fallback = AppSettings.fromMap(<String, dynamic>{'app_icon': ''});
-      expect(fallback.appIcon, AppIconOption.calculatorId);
-
-      final copied = restored.copyWith(appIcon: AppIconOption.calculatorId);
-      expect(copied.appIcon, AppIconOption.calculatorId);
+      expect(plist, contains('<string>Hifi</string>'));
+      expect(plist, contains('CFBundleAlternateIcons'));
     });
   });
 }
@@ -175,6 +116,45 @@ void _methodChannelTests() {
   });
 }
 
+Future<void> _pumpSettingsScreen(
+  WidgetTester tester,
+  SettingsViewModel viewModel,
+) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: AppTheme.light,
+      home: SettingsScreen(
+        viewModel: viewModel,
+        onChangePinTap: () {},
+        onLockTap: () {},
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void _registerChannelErrorTests(
+  MethodChannel channel,
+  TestDefaultBinaryMessenger messenger,
+  MethodChannelIconSwitcher Function() getSwitcher,
+) {
+  test('returns false and hifi on PlatformException', () async {
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      throw PlatformException(code: 'ICON_ERROR', message: 'Native failure');
+    });
+
+    expect(await getSwitcher().switchIcon(AppIconOption.calculatorId), isFalse);
+    expect(await getSwitcher().getCurrentIcon(), AppIconOption.hifiId);
+  });
+
+  test('returns false and hifi on MissingPluginException', () async {
+    messenger.setMockMethodCallHandler(channel, null);
+
+    expect(await getSwitcher().switchIcon(AppIconOption.calculatorId), isFalse);
+    expect(await getSwitcher().getCurrentIcon(), AppIconOption.hifiId);
+  });
+}
+
 void _registerChannelSuccessTests(
   MethodChannel channel,
   TestDefaultBinaryMessenger messenger,
@@ -187,46 +167,24 @@ void _registerChannelSuccessTests(
       return true;
     });
 
-    final result = await getSwitcher().switchIcon(AppIconOption.notesId);
+    final result = await getSwitcher().switchIcon(AppIconOption.calculatorId);
 
     expect(result, isTrue);
     expect(captured?.method, 'setAppIcon');
-    expect(captured?.arguments, <String, dynamic>{'iconId': 'notes'});
+    expect(captured?.arguments, <String, dynamic>{'iconId': 'calculator'});
   });
 
   test('getCurrentIcon invokes getAppIcon and returns native value', () async {
     MethodCall? captured;
     messenger.setMockMethodCallHandler(channel, (call) async {
       captured = call;
-      return AppIconOption.notesId;
+      return AppIconOption.calculatorId;
     });
 
     final result = await getSwitcher().getCurrentIcon();
 
     expect(captured?.method, 'getAppIcon');
-    expect(result, AppIconOption.notesId);
-  });
-}
-
-void _registerChannelErrorTests(
-  MethodChannel channel,
-  TestDefaultBinaryMessenger messenger,
-  MethodChannelIconSwitcher Function() getSwitcher,
-) {
-  test('returns false and calculator on PlatformException', () async {
-    messenger.setMockMethodCallHandler(channel, (_) async {
-      throw PlatformException(code: 'ICON_ERROR', message: 'Native failure');
-    });
-
-    expect(await getSwitcher().switchIcon(AppIconOption.notesId), isFalse);
-    expect(await getSwitcher().getCurrentIcon(), AppIconOption.calculatorId);
-  });
-
-  test('returns false and calculator on MissingPluginException', () async {
-    messenger.setMockMethodCallHandler(channel, null);
-
-    expect(await getSwitcher().switchIcon(AppIconOption.notesId), isFalse);
-    expect(await getSwitcher().getCurrentIcon(), AppIconOption.calculatorId);
+    expect(result, AppIconOption.calculatorId);
   });
 }
 
@@ -240,61 +198,67 @@ void _viewModelTests() {
         settingsRepository: repo,
       );
 
-      final ok = await vm.changeAppIcon(AppIconOption.notesId);
+      final ok = await vm.changeAppIcon(AppIconOption.calculatorId);
 
       expect(ok, isTrue);
-      expect(fakeSwitcher.switchedTo, [AppIconOption.notesId]);
-      expect(vm.settings.appIcon, AppIconOption.notesId);
-      expect(vm.errorMessage, isNull);
-      expect((await repo.loadSettings()).appIcon, AppIconOption.notesId);
-    });
-
-    test('sets errorMessage and keeps old icon when switchIcon fails',
-        () async {
-      final repo = SettingsRepository(secureStorage: _InMemorySecureStorage());
-      final fakeSwitcher = _FakeIconSwitcher(shouldSucceed: false);
-      final vm = _createViewModel(
-        iconSwitcher: fakeSwitcher,
-        settingsRepository: repo,
-      );
-
-      final ok = await vm.changeAppIcon(AppIconOption.notesId);
-
-      expect(ok, isFalse);
-      expect(fakeSwitcher.switchedTo, [AppIconOption.notesId]);
+      expect(fakeSwitcher.switchedTo, [AppIconOption.calculatorId]);
       expect(vm.settings.appIcon, AppIconOption.calculatorId);
-      expect(vm.errorMessage, isNotNull);
+      expect(vm.errorMessage, isNull);
       expect((await repo.loadSettings()).appIcon, AppIconOption.calculatorId);
     });
+
+    test(
+      'sets errorMessage and keeps old icon when switchIcon fails',
+      () async {
+        final repo = SettingsRepository(
+          secureStorage: _InMemorySecureStorage(),
+        );
+        final fakeSwitcher = _FakeIconSwitcher(shouldSucceed: false);
+        final vm = _createViewModel(
+          iconSwitcher: fakeSwitcher,
+          settingsRepository: repo,
+        );
+
+        final ok = await vm.changeAppIcon(AppIconOption.calculatorId);
+
+        expect(ok, isFalse);
+        expect(fakeSwitcher.switchedTo, [AppIconOption.calculatorId]);
+        expect(vm.settings.appIcon, AppIconOption.hifiId);
+        expect(vm.errorMessage, isNotNull);
+        expect((await repo.loadSettings()).appIcon, AppIconOption.hifiId);
+      },
+    );
   });
 }
 
 void _widgetTests() {
   group('SettingsScreen app icon tile', () {
-    testWidgets('main mode displays tile, opens sheet, and switches to notes',
-        (tester) async {
-      final fakeSwitcher = _FakeIconSwitcher(shouldSucceed: true);
-      final vm = _createViewModel(iconSwitcher: fakeSwitcher);
-      await tester.runAsync(() => vm.load());
-      await _pumpSettingsScreen(tester, vm);
+    testWidgets(
+      'main mode displays tile, opens sheet, and switches to calculator',
+      (tester) async {
+        final fakeSwitcher = _FakeIconSwitcher(shouldSucceed: true);
+        final vm = _createViewModel(iconSwitcher: fakeSwitcher);
+        await tester.runAsync(() => vm.load());
+        await _pumpSettingsScreen(tester, vm);
 
-      final tileFinder = find.text('Biểu tượng ứng dụng');
-      expect(tileFinder, findsOneWidget);
-      expect(find.text('Máy tính'), findsOneWidget);
+        final tileFinder = find.text('Biểu tượng ứng dụng');
+        expect(tileFinder, findsOneWidget);
+        expect(find.text('Hifi'), findsOneWidget);
 
-      await tester.ensureVisible(tileFinder);
-      await tester.tap(tileFinder);
-      await tester.pumpAndSettle();
+        await tester.ensureVisible(tileFinder);
+        await tester.tap(tileFinder);
+        await tester.pumpAndSettle();
 
-      final notesOption = find.text('Ghi chú (Ngụy trang phụ)');
-      expect(notesOption, findsOneWidget);
-      await tester.tap(notesOption);
-      await tester.pumpAndSettle();
+        final calcOption = find.text('Máy tính (Ngụy trang)');
+        expect(calcOption, findsOneWidget);
+        await tester.tap(calcOption);
+        await tester.pumpAndSettle();
 
-      expect(fakeSwitcher.switchedTo, [AppIconOption.notesId]);
-      expect(vm.settings.appIcon, AppIconOption.notesId);
-      expect(find.text('Ghi chú'), findsOneWidget);
-    });
+        expect(fakeSwitcher.switchedTo, [AppIconOption.calculatorId]);
+        expect(vm.settings.appIcon, AppIconOption.calculatorId);
+        expect(find.text('Máy tính'), findsOneWidget);
+      },
+    );
 
     testWidgets('decoy mode hides app icon tile', (tester) async {
       final vm = _createViewModel(isDecoyMode: true);
@@ -306,25 +270,73 @@ void _widgetTests() {
   });
 }
 
-void _manifestAndPlistTests() {
-  group('Native manifest & Info.plist configuration', () {
-    test('AndroidManifest defines aliases and enables INTERNET permission', () {
-      final manifest =
-          File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+class _FakeIconSwitcher implements IconSwitcherPort {
+  final bool shouldSucceed;
 
-      expect(manifest, contains('.CalculatorAlias'));
-      expect(manifest, contains('.NotesAlias'));
-      expect(
-        manifest,
-        contains('android:name="android.permission.INTERNET" />'),
-      );
-    });
+  final List<String> switchedTo = [];
+  String currentIcon = AppIconOption.hifiId;
+  _FakeIconSwitcher({this.shouldSucceed = true});
 
-    test('Info.plist defines CFBundleAlternateIcons and NotesIcon', () {
-      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+  @override
+  Future<String> getCurrentIcon() async => currentIcon;
 
-      expect(plist, contains('CFBundleAlternateIcons'));
-      expect(plist, contains('NotesIcon'));
-    });
-  });
+  @override
+  Future<bool> switchIcon(String iconId) async {
+    switchedTo.add(iconId);
+    if (!shouldSucceed) return false;
+    currentIcon = iconId;
+    return true;
+  }
+}
+
+class _InMemorySecureStorage implements SecureStoragePort {
+  final Map<String, String> _store = {};
+
+  @override
+  Future<void> delete({required String key}) async {
+    _store.remove(key);
+  }
+
+  @override
+  Future<String?> read({required String key}) async => _store[key];
+
+  @override
+  Future<void> write({required String key, required String value}) async {
+    _store[key] = value;
+  }
+}
+
+class _StubAuthRepo implements AuthRepository {
+  final bool decoyMode;
+
+  _StubAuthRepo({this.decoyMode = false});
+
+  @override
+  bool get isDecoyMode => decoyMode;
+
+  @override
+  Future<bool> hasDecoyPinSetup() async => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StubBackupService implements BackupService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StubFolderRepo implements FolderRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StubMediaRepo implements MediaRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StubNoteRepo implements NoteRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

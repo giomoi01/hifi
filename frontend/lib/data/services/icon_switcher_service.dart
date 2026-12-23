@@ -10,18 +10,18 @@ class AppIconOption {
     required this.label,
   });
 
+  static const String hifiId = 'hifi';
   static const String calculatorId = 'calculator';
-  static const String notesId = 'notes';
 
   /// Available launcher icon options exposed in Settings.
   static const List<AppIconOption> values = [
     AppIconOption(
-      id: calculatorId,
-      label: 'Máy tính (Mặc định)',
+      id: hifiId,
+      label: 'Hifi (Mặc định)',
     ),
     AppIconOption(
-      id: notesId,
-      label: 'Ghi chú (Ngụy trang phụ)',
+      id: calculatorId,
+      label: 'Máy tính (Ngụy trang)',
     ),
   ];
 }
@@ -64,14 +64,14 @@ class MethodChannelIconSwitcher implements IconSwitcherPort {
   Future<String> getCurrentIcon() async {
     try {
       final result = await _channel.invokeMethod<String>('getAppIcon');
-      if (result == AppIconOption.notesId) {
-        return AppIconOption.notesId;
+      if (result == AppIconOption.calculatorId) {
+        return AppIconOption.calculatorId;
       }
-      return AppIconOption.calculatorId;
+      return AppIconOption.hifiId;
     } on PlatformException {
-      return AppIconOption.calculatorId;
+      return AppIconOption.hifiId;
     } on MissingPluginException {
-      return AppIconOption.calculatorId;
+      return AppIconOption.hifiId;
     }
   }
 }

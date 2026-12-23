@@ -39,6 +39,7 @@ import java.util.concurrent.Executors
  */
 class GalleryMediaHelper(private val activity: Activity) {
     private val executor = Executors.newFixedThreadPool(2)
+    private val shareExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var pendingPermissionResult: MethodChannel.Result? = null
@@ -65,9 +66,9 @@ class GalleryMediaHelper(private val activity: Activity) {
             intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
         }
         intent.action = null
-        if (uris.isEmpty()) return
+        if (uris.isEmpty() || shareExecutor.isShutdown) return
 
-        executor.execute {
+        shareExecutor.execute {
             val resolver = activity.contentResolver
             for (uri in uris) {
                 runCatching {
@@ -78,7 +79,7 @@ class GalleryMediaHelper(private val activity: Activity) {
                         }
                     }
                     val mimeType = resolver.getType(uri) ?: "application/octet-stream"
-                    val tempPath = copyStreamToCache(uri, displayName)
+                    val tempPath = copyStreamToCache(uri, displayName, prefix = "share_incoming_")
                     val entry = mapOf(
                         "tempPath" to tempPath,
                         "displayName" to displayName,
@@ -92,12 +93,18 @@ class GalleryMediaHelper(private val activity: Activity) {
     }
 
     fun consumePendingSharedFiles(result: MethodChannel.Result) {
-        val snapshot = synchronized(pendingSharedFiles) {
-            val copy = ArrayList(pendingSharedFiles)
-            pendingSharedFiles.clear()
-            copy
+        if (shareExecutor.isShutdown) {
+            postSuccess(result, emptyList<Map<String, Any?>>())
+            return
         }
-        result.success(snapshot)
+        shareExecutor.execute {
+            val snapshot = synchronized(pendingSharedFiles) {
+                val copy = ArrayList(pendingSharedFiles)
+                pendingSharedFiles.clear()
+                copy
+            }
+            postSuccess(result, snapshot)
+        }
     }
 
     fun requestMediaPermission(type: String, result: MethodChannel.Result) {
@@ -307,6 +314,7 @@ class GalleryMediaHelper(private val activity: Activity) {
 
     fun dispose() {
         executor.shutdownNow()
+        shareExecutor.shutdownNow()
     }
 
     fun renderPdfPageCount(path: String, result: MethodChannel.Result) {
@@ -492,16 +500,25 @@ class GalleryMediaHelper(private val activity: Activity) {
         }.getOrNull()
     }
 
-    private fun copyStreamToCache(uri: Uri, fileName: String?): String {
+    private fun copyStreamToCache(
+        uri: Uri,
+        fileName: String?,
+        prefix: String = "vault_import_",
+    ): String {
         val safeName = (fileName ?: "file").replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val destFile = File(activity.cacheDir, "vault_import_${UUID.randomUUID()}_$safeName")
-        activity.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(destFile).use { output ->
-                input.copyTo(output, bufferSize = 64 * 1024)
-                output.fd.sync()
-            }
-        } ?: throw IllegalStateException("Cannot open input stream for $uri")
-        return destFile.absolutePath
+        val destFile = File(activity.cacheDir, "$prefix${UUID.randomUUID()}_$safeName")
+        try {
+            activity.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                    output.fd.sync()
+                }
+            } ?: throw IllegalStateException("Cannot open input stream for $uri")
+            return destFile.absolutePath
+        } catch (e: Exception) {
+            runCatching { if (destFile.exists()) destFile.delete() }
+            throw e
+        }
     }
 
     private fun deleteSafDocuments(uris: List<String>, result: MethodChannel.Result) {

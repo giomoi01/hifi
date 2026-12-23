@@ -1,0 +1,31 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Deep slate-blue background for legacy Android < 8.0 -->
+    <path
+        android:fillColor="#1E3A8A"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Pure calculator body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M32,20h44c3.31,0 6,2.69 6,6v56c0,3.31 -2.69,6 -6,6H32c-3.31,0 -6,-2.69 -6,-6V26c0,-3.31 2.69,-6 6,-6z" />
+    <!-- Display -->
+    <path
+        android:fillColor="#DBEAFE"
+        android:pathData="M32,26h44c1.1,0 2,0.9 2,2v12c0,1.1 -0.9,2 -2,2H32c-1.1,0 -2,-0.9 -2,-2V28c0,-1.1 0.9,-2 2,-2z" />
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M56,33h18v4h-18z" />
+    <!-- Keys -->
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M32,48h12v9h-12zM48,48h12v9h-12zM32,61h12v9h-12zM48,61h12v9h-12zM32,74h12v8h-12zM48,74h12v8h-12z" />
+    <path
+        android:fillColor="#93C5FD"
+        android:pathData="M64,48h12v9h-12zM64,61h12v9h-12z" />
+    <path
+        android:fillColor="#F97316"
+        android:pathData="M64,74h12v8h-12z" />
+</vector>
